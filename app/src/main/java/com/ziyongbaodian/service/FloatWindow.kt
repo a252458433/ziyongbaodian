@@ -327,18 +327,55 @@ class FloatWindow(private val service: AccessibilityService) {
                         ?.removePrefix("答案：")
                         ?.removePrefix("答案:")
                         ?.trim()
-                    val rest = if (lines.size > 1) lines.drop(1).joinToString("\n").trim() else ""
                     cb.tvAnswerLabel.text = "AI 解答"
                     cb.tvAnswerLabel.setTextColor(if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
                     cb.tvAnswer.setTextColor(answerColor)
                     cb.tvAnswer.text = if (first.isNullOrBlank()) result.answer.trim() else first
-                    val body = buildString {
-                        append("以下答案由 DeepSeek 生成，仅供参考：\n\n")
-                        append(result.answer.trim())
+
+                    // ---- 内容区：识别到的题目 + AI 解答，上下对照 ----
+                    val normalColor = if (dark) Prefs.questionColor else 0xFF111827.toInt()
+                    val hintColor = if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt()
+                    val qPreview = if (query.length > 400) query.take(400) + "…" else query
+                    val ansText = result.answer.trim()
+
+                    val sb = StringBuilder()
+                    sb.append("识别到的题目：\n")
+                    val qStart = sb.length
+                    sb.append(qPreview)
+                    sb.append("\n\n")
+                    val sepEnd = sb.length
+                    sb.append("DeepSeek 解答 · 仅供参考：\n")
+                    val aStart = sb.length
+                    sb.append(ansText)
+
+                    val sp = SpannableString(sb.toString())
+                    // 两个小节标题用淡色弱化
+                    sp.setSpan(ForegroundColorSpan(hintColor), 0, qStart, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    sp.setSpan(
+                        ForegroundColorSpan(hintColor), qStart + qPreview.length, sepEnd,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    // 解答首行（答案行）用答案色加粗，其余解析用正文色
+                    val firstLineLen = ansText.lines().firstOrNull()?.length ?: 0
+                    if (firstLineLen > 0) {
+                        sp.setSpan(
+                            ForegroundColorSpan(answerColor), aStart, aStart + firstLineLen,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        sp.setSpan(
+                            StyleSpan(Typeface.BOLD), aStart, aStart + firstLineLen,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
                     }
-                    cb.tvContent.setTextColor(if (dark) Prefs.questionColor else 0xFF111827.toInt())
+                    if (aStart + firstLineLen < sb.length) {
+                        sp.setSpan(
+                            ForegroundColorSpan(normalColor), aStart + firstLineLen, sb.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                    cb.tvContent.setTextColor(normalColor)
                     cb.tvContent.textSize = Prefs.textSize.toFloat()
-                    cb.tvContent.text = body
+                    cb.tvContent.text = sp
                     cb.scroll.scrollTo(0, 0)
                 } else {
                     cb.tvAnswer.setTextColor(idleColor())
