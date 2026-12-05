@@ -481,6 +481,11 @@ class FloatWindow(private val service: AccessibilityService) {
     private fun bindCardActions(b: ViewFloatCardBinding, p: WindowManager.LayoutParams) {
         b.btnClose.setOnClickListener { (service as? ScreenSearchService)?.closeSelf() }
         b.btnMin.setOnClickListener { minimize() }
+        // 长按左下角最小化按钮 = AI 兜底开关（点击仍是收起小球）
+        b.btnMin.setOnLongClickListener {
+            toggleAiFallback()
+            true
+        }
         b.btnRange.setOnClickListener { openRange() }
         // 长按「框」：隐藏 / 显示其余按钮
         b.btnRange.setOnLongClickListener {
@@ -509,6 +514,38 @@ class FloatWindow(private val service: AccessibilityService) {
             if (buttonsHidden) "按钮已隐藏，长按左上角框选图标可恢复" else "按钮已显示",
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    /**
+     * 长按浮窗左下角最小化按钮：切换 DeepSeek AI 兜底开关。
+     * 开启时若本地未命中的题目正显示在卡片上，立即补发一次 AI 请求；
+     * 关闭时作废在途请求，恢复纯离线。
+     */
+    private fun toggleAiFallback() {
+        val turningOn = !Prefs.aiEnabled
+        if (turningOn && Prefs.aiApiKey.isEmpty()) {
+            Toast.makeText(
+                service,
+                "先到 设置 → AI 兜底 填入 DeepSeek API Key 再开启",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        Prefs.aiEnabled = turningOn
+        if (turningOn) {
+            Toast.makeText(
+                service,
+                "AI 兜底已开启：本地没找到的题会问 DeepSeek",
+                Toast.LENGTH_SHORT
+            ).show()
+            // 当前正显示「未匹配到」→ 立刻补问一次
+            if (currentQuestion == null && currentQuery.isNotEmpty()) {
+                maybeAskAi(currentQuery)
+            }
+        } else {
+            aiSeq++   // 作废在途的 AI 请求
+            Toast.makeText(service, "AI 兜底已关闭：恢复纯本地答题", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun minimize() {
