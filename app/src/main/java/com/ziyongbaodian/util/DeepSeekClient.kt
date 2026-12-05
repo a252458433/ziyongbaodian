@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets
 object DeepSeekClient {
 
     private const val ENDPOINT = "https://api.deepseek.com/chat/completions"
+    private const val MODELS_ENDPOINT = "https://api.deepseek.com/models"
     private const val CONNECT_TIMEOUT = 10_000
     private const val READ_TIMEOUT = 60_000
 
@@ -116,6 +117,47 @@ object DeepSeekClient {
             }
         } catch (_: Exception) {
             ""
+        }
+    }
+
+    /**
+     * 拉取官方可用模型列表（GET /models），返回 模型id 列表 或 错误信息。
+     * 模型会随官方更新而变化（deepseek-chat / deepseek-reasoner / deepseek-flash / …），
+     * 设置页用它动态生成选项，避免硬编码过期。
+     */
+    fun listModels(apiKey: String): Pair<List<String>?, String?> {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return null to "未配置 API Key"
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(MODELS_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT
+                readTimeout = 15_000
+                setRequestProperty("Authorization", "Bearer $key")
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val text = readAll(if (code in 200..299) conn.inputStream else conn.errorStream)
+            if (code !in 200..299) {
+                val msg = runCatching {
+                    JSONObject(text).optString("message", null)
+                }.getOrNull() ?: "HTTP $code"
+                null to (if (msg.isBlank()) "HTTP $code" else msg)
+            } else {
+                val arr = JSONObject(text).optJSONArray("data") ?: JSONArray()
+                val ids = ArrayList<String>()
+                for (i in 0 until arr.length()) {
+                    val id = arr.optJSONObject(i)?.optString("id", null)
+                    if (!id.isNullOrBlank()) ids.add(id)
+                }
+                if (ids.isEmpty()) null to "官方返回列表为空" else ids.sorted() to null
+            }
+        } catch (e: Exception) {
+            null to (e.message ?: e.javaClass.simpleName)
+        } finally {
+            conn?.disconnect()
         }
     }
 }
