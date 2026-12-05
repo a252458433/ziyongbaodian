@@ -55,6 +55,15 @@ object Prefs {
     /** 恢复默认设置的时间戳，服务收到后把浮窗按默认位置重建 */
     const val KEY_RESET_TS = "reset_ts"
 
+    // ---------------- DeepSeek AI 兜底 ----------------
+    const val KEY_AI_ENABLED = "ai_enabled"
+    const val KEY_AI_API_KEY = "ai_api_key"
+    const val KEY_AI_MODEL = "ai_model"
+
+    /** DeepSeek 官方模型名 */
+    const val AI_MODEL_CHAT = "deepseek-chat"
+    const val AI_MODEL_REASONER = "deepseek-reasoner"
+
     /** 默认答案：漫画粉（定制版主题色） */
     const val DEFAULT_ANSWER_COLOR = 0xFFF9538F.toInt()
 
@@ -289,6 +298,26 @@ object Prefs {
         get() = sp.getBoolean(KEY_SHUFFLE_OPTIONS, true)
         set(value) = sp.edit().putBoolean(KEY_SHUFFLE_OPTIONS, value).apply()
 
+    // ---------------- DeepSeek AI 兜底 ----------------
+
+    /** 本地题库未命中时，是否调用 DeepSeek 生成答案（需要用户自己填 API Key） */
+    var aiEnabled: Boolean
+        get() = sp.getBoolean(KEY_AI_ENABLED, false)
+        set(value) = sp.edit().putBoolean(KEY_AI_ENABLED, value).apply()
+
+    /** 用户自己的 DeepSeek API Key，只存本机，不上传到任何第三方（除 DeepSeek 官方接口） */
+    var aiApiKey: String
+        get() = sp.getString(KEY_AI_API_KEY, "")?.trim() ?: ""
+        set(value) = sp.edit().putString(KEY_AI_API_KEY, value.trim()).apply()
+
+    /** DeepSeek 模型：deepseek-chat（V3，快）/ deepseek-reasoner（R1，推理强但慢） */
+    var aiModel: String
+        get() = sp.getString(KEY_AI_MODEL, AI_MODEL_CHAT) ?: AI_MODEL_CHAT
+        set(value) = sp.edit().putString(KEY_AI_MODEL, value).apply()
+
+    /** AI 兜底是否可用：开关已开且 Key 已填 */
+    fun aiReady(): Boolean = aiEnabled && aiApiKey.isNotEmpty()
+
     var floatX: Int
         get() = sp.getInt(KEY_FLOAT_X, 60)
         set(value) = sp.edit().putInt(KEY_FLOAT_X, value).apply()
@@ -362,6 +391,9 @@ object Prefs {
             .putInt(KEY_TOP_N, 1)
             .putInt(KEY_WRONG_REMOVE, 2)
             .putBoolean(KEY_SHUFFLE_OPTIONS, true)
+            // AI 兜底：只关掉开关并恢复默认模型，API Key 保留（那是用户自己的密钥）
+            .putBoolean(KEY_AI_ENABLED, false)
+            .putString(KEY_AI_MODEL, AI_MODEL_CHAT)
             // 主题与桌面图标：定制版已移除可选主题 / 图标套装模块，固定一套
 
             // 通知服务：浮窗按默认位置重建

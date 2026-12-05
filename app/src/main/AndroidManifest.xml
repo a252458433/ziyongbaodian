@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 仅当用户在设置里开启「AI 兜底」并填入自己的 DeepSeek API Key 时才会发起网络请求 -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".App"

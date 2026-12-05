@@ -7,6 +7,8 @@ import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -28,6 +30,8 @@ import com.ziyongbaodian.databinding.ViewFloatBallBinding
 import com.ziyongbaodian.databinding.ViewFloatCardBinding
 import com.ziyongbaodian.databinding.ViewFloatRangeBinding
 import com.ziyongbaodian.search.ScreenOptions
+import com.ziyongbaodian.util.DeepSeekClient
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -50,6 +54,13 @@ class FloatWindow(private val service: AccessibilityService) {
     private var cardHiddenForRange = false
     private var currentQuestion: Question? = null
     private var currentQuery: String = ""
+
+    // ---------------- DeepSeek AI 兜底 ----------------
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val aiExecutor = Executors.newSingleThreadExecutor()
+
+    /** AI 请求序号：新题出现或卡片重建时旧响应作废 */
+    private var aiSeq = 0
 
     /**
      * 真实屏幕尺寸（把状态栏 / 导航条算进去）。
@@ -89,6 +100,7 @@ class FloatWindow(private val service: AccessibilityService) {
     }
 
     fun detach() {
+        aiSeq++                       // 作废在途的 AI 响应
         card?.let { runCatching { wm.removeView(it.root) } }
         ball?.let { runCatching { wm.removeView(it.root) } }
         range?.let { runCatching { wm.removeView(it.root) } }
@@ -282,6 +294,62 @@ class FloatWindow(private val service: AccessibilityService) {
         val preview = if (query.length > 70) query.take(70) + "…" else query
         b.tvContent.text =
             "已识别：\n$preview\n\n本地题库里没有找到这道题。\n\n可以试试：\n· 拖动浮窗，让题干完整出现在屏幕上\n· 点左上角框选图标，把检测范围限定在题目区域\n· 导入包含这道题的题库"
+        maybeAskAi(query)
+    }
+
+    /**
+     * 本地未命中时的 DeepSeek 兜底：开关开启且 Key 已填才发起请求。
+     * 展示期间来了新题目（aiSeq 变化）或卡片被收起，旧响应直接丢弃。
+     */
+    private fun maybeAskAi(query: String) {
+        if (!Prefs.aiReady()) return
+        val b = card ?: return
+        val token = ++aiSeq
+        val apiKey = Prefs.aiApiKey
+        val model = Prefs.aiModel
+        val dark = Prefs.floatDark
+
+        b.tvAnswerLabel.text = "AI 解答"
+        b.tvAnswerLabel.setTextColor(if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
+        b.tvAnswer.setTextColor(idleColor())
+        b.tvAnswer.text = "DeepSeek 思考中…"
+
+        aiExecutor.execute {
+            val result = DeepSeekClient.ask(apiKey, model, query)
+            mainHandler.post {
+                val cb = card ?: return@post
+                // 已被新题 / 新一轮 AI 请求覆盖，或卡片已收起 → 丢弃
+                if (token != aiSeq || currentQuestion != null || currentQuery != query) return@post
+                val answerColor = Prefs.answerColor
+                if (result.error == null && !result.answer.isNullOrBlank()) {
+                    val lines = result.answer.trim().lines()
+                    val first = lines.firstOrNull()
+                        ?.removePrefix("答案：")
+                        ?.removePrefix("答案:")
+                        ?.trim()
+                    val rest = if (lines.size > 1) lines.drop(1).joinToString("\n").trim() else ""
+                    cb.tvAnswerLabel.text = "AI 解答"
+                    cb.tvAnswerLabel.setTextColor(if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
+                    cb.tvAnswer.setTextColor(answerColor)
+                    cb.tvAnswer.text = if (first.isNullOrBlank()) result.answer.trim() else first
+                    val body = buildString {
+                        append("以下答案由 DeepSeek 生成，仅供参考：\n\n")
+                        append(result.answer.trim())
+                    }
+                    cb.tvContent.setTextColor(if (dark) Prefs.questionColor else 0xFF111827.toInt())
+                    cb.tvContent.textSize = Prefs.textSize.toFloat()
+                    cb.tvContent.text = body
+                    cb.scroll.scrollTo(0, 0)
+                } else {
+                    cb.tvAnswer.setTextColor(idleColor())
+                    cb.tvAnswer.text = "AI 未答出"
+                    val reason = result.error ?: "未知错误"
+                    val preview = if (query.length > 70) query.take(70) + "…" else query
+                    cb.tvContent.text =
+                        "已识别：\n$preview\n\nDeepSeek 调用失败：$reason\n\n· 请在 设置 → AI 兜底 检查网络与 API Key\n· Key 余额不足或模型名有误也会导致失败"
+                }
+            }
+        }
     }
 
     fun showQuestion(q: Question, query: String) {

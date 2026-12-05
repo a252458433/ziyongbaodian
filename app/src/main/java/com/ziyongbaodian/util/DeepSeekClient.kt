@@ -1,0 +1,121 @@
+package com.ziyongbaodian.util
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+
+/**
+ * DeepSeek 官方 API 的最小封装：HttpURLConnection + 内置 org.json，零第三方依赖。
+ *
+ * - 接口：POST https://api.deepseek.com/chat/completions
+ * - 鉴权：Authorization: Bearer <用户自己的 Key>
+ * - 只在用户开启「AI 兜底」并填入 Key 后才会被调用；仅在本地题库未命中时发起请求。
+ * - Key 只存在本机 SharedPreferences，随请求发给 DeepSeek 官方，不经过任何其他服务器。
+ */
+object DeepSeekClient {
+
+    private const val ENDPOINT = "https://api.deepseek.com/chat/completions"
+    private const val CONNECT_TIMEOUT = 10_000
+    private const val READ_TIMEOUT = 60_000
+
+    /** 发给模型角色设定的最大长度，防止题干超长撑爆上下文 */
+    private const val MAX_QUERY_CHARS = 1500
+
+    private const val SYSTEM_PROMPT =
+        "你是一个严谨的中文答题助手。用户会发给你从屏幕上识别到的题目文本，" +
+            "可能包含题干和 A/B/C/D 等选项，也可能有乱码或无关文字。\n" +
+            "请忽略无关文字，只回答真正的题目。输出格式严格如下：\n" +
+            "第一行：答案：<选项字母或选项内容>（判断题输出 正确 或 错误）\n" +
+            "第二行起：用不超过两句话简要说明理由。\n" +
+            "如果题目不完整或缺选项，按最可能的意图作答，并在末尾加一行：（题目信息不完整，仅供参考）"
+
+    /** 单次请求结果：成功时 answer 非空；失败时 error 描述原因 */
+    data class AiResult(val answer: String?, val error: String?)
+
+    /**
+     * 同步调用（调用方自行放到后台线程）。
+     * @param apiKey 用户在设置里填的 DeepSeek API Key
+     * @param model  deepseek-chat 或 deepseek-reasoner
+     * @param query  屏幕上识别到的题目文本
+     */
+    fun ask(apiKey: String, model: String, query: String): AiResult {
+        val key = apiKey.trim()
+        if (key.isEmpty()) return AiResult(null, "未配置 API Key")
+        val q = if (query.length > MAX_QUERY_CHARS) query.take(MAX_QUERY_CHARS) else query
+
+        val body = JSONObject().apply {
+            put("model", if (model.isBlank()) "deepseek-chat" else model)
+            put("stream", false)
+            put("temperature", 0.2)
+            put("max_tokens", 512)
+            put(
+                "messages",
+                JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+                    .put(JSONObject().put("role", "user").put("content", q))
+            )
+        }
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT
+                readTimeout = READ_TIMEOUT
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $key")
+                setRequestProperty("Accept", "application/json")
+            }
+            conn.outputStream.use { os ->
+                os.write(body.toString().toByteArray(StandardCharsets.UTF_8))
+                os.flush()
+            }
+            val code = conn.responseCode
+            val text = readAll(
+                if (code in 200..299) conn.inputStream else conn.errorStream
+            )
+            if (code !in 200..299) {
+                val msg = runCatching {
+                    JSONObject(text).optString("message", null)
+                }.getOrNull() ?: "HTTP $code"
+                AiResult(null, if (msg.isBlank()) "HTTP $code" else msg)
+            } else {
+                val content = JSONObject(text)
+                    .optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?.optString("content", null)
+                if (content.isNullOrBlank()) {
+                    AiResult(null, "返回内容为空")
+                } else {
+                    AiResult(content.trim(), null)
+                }
+            }
+        } catch (e: Exception) {
+            AiResult(null, e.message ?: e.javaClass.simpleName)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun readAll(stream: java.io.InputStream?): String {
+        if (stream == null) return ""
+        return try {
+            BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { r ->
+                val sb = StringBuilder()
+                var line: String?
+                while (r.readLine().also { line = it } != null) {
+                    sb.append(line).append('\n')
+                }
+                sb.toString()
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+}

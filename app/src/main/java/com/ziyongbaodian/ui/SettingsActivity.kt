@@ -53,6 +53,7 @@ class SettingsActivity : BaseActivity() {
         setupFloatRows()
         setupPracticeRows()
         setupBankRows()
+        setupAiRows()
         setupOtherRows()
         refreshSummaries()
     }
@@ -437,7 +438,8 @@ class SettingsActivity : BaseActivity() {
                 .setMessage(
                     "【无障碍服务】读取屏幕文字用于本地题库匹配，不记录、不上传、不点击。\n\n" +
                         "【悬浮窗】显示答案卡片。\n\n【存储】读取你选择的题库文件、保存本地数据库。\n\n" +
-                        "本应用未申请网络权限，所有数据都在这台设备上。"
+                        "【网络】默认完全离线。仅当你开启「AI 兜底」并填入自己的 DeepSeek API Key 后，" +
+                        "本地未命中时才会把识别到的题目文本发送到 DeepSeek 官方接口；关闭开关即恢复纯离线。"
                 )
                 .setPositiveButton("我知道了", null)
                 .show()
@@ -463,6 +465,95 @@ class SettingsActivity : BaseActivity() {
                 }
                 .show()
         }
+    }
+
+    // ==================== AI 兜底（DeepSeek） ====================
+
+    private fun setupAiRows() {
+        binding.swAi.rowTitle.text = "AI 兜底答题"
+        binding.swAi.rowDesc.text = "本地题库没找到时，问 DeepSeek 要参考答案"
+        binding.swAi.rowSwitch.isChecked = Prefs.aiEnabled
+        binding.swAi.rowSwitch.setOnCheckedChangeListener { _, checked ->
+            if (checked && Prefs.aiApiKey.isEmpty()) {
+                toast("请先填写 DeepSeek API Key")
+                binding.swAi.rowSwitch.isChecked = false
+                showApiKeyDialog()
+                return@setOnCheckedChangeListener
+            }
+            Prefs.aiEnabled = checked
+            refreshSummaries()
+        }
+
+        setupRow(
+            binding.rowAiKey, "API Key",
+            "在 platform.deepseek.com 创建，仅保存在本机",
+            maskedKey(), true
+        ) { showApiKeyDialog() }
+
+        setupRow(
+            binding.rowAiModel, "模型",
+            "V3 响应快，R1 推理更强但更慢", modelLabel(), true
+        ) {
+            val names = arrayOf("deepseek-chat（V3）", "deepseek-reasoner（R1）")
+            val values = arrayOf(Prefs.AI_MODEL_CHAT, Prefs.AI_MODEL_REASONER)
+            val checked = values.indexOf(Prefs.aiModel).coerceAtLeast(0)
+            MaterialAlertDialogBuilder(this)
+                .setTitle("选择模型")
+                .setSingleChoiceItems(names, checked) { dialog, which ->
+                    Prefs.aiModel = values[which]
+                    binding.rowAiModel.rowValue.text = modelLabel()
+                    toast("已切换模型：${names[which]}")
+                    dialog.dismiss()
+                }
+                .setNegativeButton("关闭", null)
+                .show()
+        }
+    }
+
+    /** Key 展示：只露前 3 位，避免旁人瞥屏看到完整密钥 */
+    private fun maskedKey(): String {
+        val k = Prefs.aiApiKey
+        return when {
+            k.isEmpty() -> "未设置"
+            k.length <= 6 -> "已设置"
+            else -> k.take(3) + "…" + k.takeLast(4)
+        }
+    }
+
+    private fun modelLabel(): String = when (Prefs.aiModel) {
+        Prefs.AI_MODEL_REASONER -> "deepseek-reasoner（R1）"
+        else -> "deepseek-chat（V3）"
+    }
+
+    private fun showApiKeyDialog() {
+        val et = EditText(this).apply {
+            hint = "sk-…"
+            setText(Prefs.aiApiKey)
+            setSingleLine(true)
+        }
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val wrap = android.widget.FrameLayout(this).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(et)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("DeepSeek API Key")
+            .setMessage("在 platform.deepseek.com → API Keys 创建后粘贴到这里。Key 只保存在本机。")
+            .setView(wrap)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                Prefs.aiApiKey = et.text.toString().trim()
+                binding.rowAiKey.rowValue.text = maskedKey()
+                if (Prefs.aiApiKey.isNotEmpty() && !Prefs.aiEnabled) {
+                    Prefs.aiEnabled = true
+                    binding.swAi.rowSwitch.isChecked = true
+                    toast("已保存并开启 AI 兜底")
+                } else {
+                    toast("已保存")
+                }
+                refreshSummaries()
+            }
+            .show()
     }
 
     override fun onResume() {
@@ -492,6 +583,9 @@ class SettingsActivity : BaseActivity() {
         binding.sliderBallAlpha.rowValue.text = "${Prefs.ballAlpha}%"
         binding.sliderBallAlpha.rowSeek.progress =
             (Prefs.ballAlpha - Prefs.MIN_BALL_ALPHA).coerceIn(0, Prefs.MAX_BALL_ALPHA - Prefs.MIN_BALL_ALPHA)
+        binding.swAi.rowSwitch.isChecked = Prefs.aiEnabled
+        binding.rowAiKey.rowValue.text = maskedKey()
+        binding.rowAiModel.rowValue.text = modelLabel()
         refreshSummaries()
     }
 
