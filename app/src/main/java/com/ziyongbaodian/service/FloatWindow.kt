@@ -303,7 +303,7 @@ class FloatWindow(private val service: AccessibilityService) {
         maybeAskAi(query)
     }
 
-    /** 屏幕上没有读到足够的文字（图片题 / 范围过小 / 节点未暴露）时的提示 */
+    /** 屏幕上没有读到足够的文字（范围未设置 / 范围过小 / 图片题）时的提示 */
     fun showTooFewText() {
         val b = card ?: return
         if (currentQuestion != null || aiPending) return
@@ -311,7 +311,7 @@ class FloatWindow(private val service: AccessibilityService) {
         b.tvAnswer.setTextColor(idleColor())
         b.tvAnswer.text = "文字过少"
         b.tvContent.text =
-            "屏幕上没读到足够的文字。\n\n可能原因：\n· 题目是图片 / 画布渲染，无障碍读不到文字\n· 检测范围框得太小，把题目裁掉了\n\n· 点左上角框选图标重设范围\n· 或换文字版题目页面"
+            "识别到的文字太少。\n\n请点浮窗左上角的框选图标，把识别范围框住题目区域后再试。\n\n若题目是图片渲染，无障碍读不到文字，需要文字版页面。"
     }
 
     /**
@@ -396,14 +396,14 @@ class FloatWindow(private val service: AccessibilityService) {
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                     }
-                    // 模型表示无法确定题目 → 大概率检测范围裁掉了题干 / 题目未完整出现在屏幕
+                    // 模型表示无法确定题目 → 大概率识别范围裁掉了题干 / 题目未完整出现在屏幕
                     if (ansText.contains("无法确定") || ansText.contains("无法作答") ||
                         ansText.contains("信息不完整") || ansText.contains("无法判断")
                     ) {
                         val tip = if (Prefs.range() != null)
-                            "\n\n· 已框选检测范围：题目可能被裁掉，点左上角框选图标重设全屏"
+                            "\n\n· 已框选识别范围：题目可能被裁掉，点左上角框选图标调整范围"
                         else
-                            "\n\n· 若题干没显示全，滚动页面让题目完整出现在屏幕中间再识别"
+                            "\n\n· 点左上角框选图标，把识别范围框住题目区域后重试"
                         sb.append(tip)
                         sp.setSpan(
                             ForegroundColorSpan(hintColor),
