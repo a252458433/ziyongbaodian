@@ -493,7 +493,7 @@ class SettingsActivity : BaseActivity() {
 
         setupRow(
             binding.rowAiModel, "模型",
-            "从官方接口拉取可用列表，或手动输入模型名", modelLabel(), true
+            "从 DeepSeek 官方接口拉取可用列表", modelLabel(), true
         ) { showModelDialogAsync() }
     }
 
@@ -507,97 +507,46 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
-    private fun modelLabel(): String = when (Prefs.aiModel) {
-        Prefs.AI_MODEL_CHAT -> "deepseek-chat（V3）"
-        Prefs.AI_MODEL_REASONER -> "deepseek-reasoner（R1）"
-        else -> Prefs.aiModel
-    }
+    private fun modelLabel(): String = Prefs.aiModel
 
-    // ---------------- 模型选择：官方列表 + 兜底 + 自定义 ----------------
-
-    private class ModelEntry(val label: String, val id: String?)
+    // ---------------- 模型选择：纯官方 /models 拉取 ----------------
 
     /**
-     * 先异步拉官方 /models，拿到什么就列什么；拿不到（没网 / Key 无效）退回两个常用模型。
-     * 两种情况都追加「自定义模型名…」，官方上了新模型、或想接兼容接口时手动填即可。
+     * 异步拉 DeepSeek 官方 /models，只显示官方返回的模型列表。
+     * 没填 Key 或拉取失败时给出提示，不显示任何内置 / 自定义兜底项。
      */
     private fun showModelDialogAsync() {
         val key = Prefs.aiApiKey
         if (key.isEmpty()) {
-            showModelDialog(null)
+            toast("请先填写 API Key 再拉取模型列表")
+            showApiKeyDialog()
             return
         }
-        toast("正在获取官方模型列表…")
+        toast("正在拉取官方模型列表…")
         Thread {
             val (list, err) = DeepSeekClient.listModels(key)
             runOnUiThread {
-                if (list != null) {
-                    showModelDialog(list)
+                if (list.isNullOrEmpty()) {
+                    toast("拉取失败：$err（请检查网络与 API Key）")
                 } else {
-                    toast("获取失败（$err），显示常用模型")
-                    showModelDialog(null)
+                    showModelDialog(list)
                 }
             }
         }.start()
     }
 
-    private fun showModelDialog(official: List<String>?) {
-        val entries = mutableListOf(
-            ModelEntry("deepseek-chat（V3 · 响应快）", Prefs.AI_MODEL_CHAT),
-            ModelEntry("deepseek-reasoner（R1 · 推理强）", Prefs.AI_MODEL_REASONER)
-        )
-        // 官方返回的其他模型（如 deepseek-flash / deepseek-v4-pro 等）动态追加
-        official.orEmpty().forEach { id ->
-            if (entries.none { it.id == id }) entries.add(ModelEntry(id, id))
-        }
-        entries.add(ModelEntry("自定义模型名…", null))
-
-        val labels = entries.map { it.label }.toTypedArray()
-        val checked = entries.indexOfFirst { it.id == Prefs.aiModel }.coerceAtLeast(0)
+    private fun showModelDialog(official: List<String>) {
+        val labels = official.toTypedArray()
+        val checked = official.indexOf(Prefs.aiModel).coerceAtLeast(0)
         MaterialAlertDialogBuilder(this)
-            .setTitle("选择模型")
+            .setTitle("选择模型（官方列表）")
             .setSingleChoiceItems(labels, checked) { dialog, which ->
-                val e = entries[which]
-                if (e.id == null) {
-                    dialog.dismiss()
-                    showCustomModelDialog()
-                } else {
-                    Prefs.aiModel = e.id!!
-                    binding.rowAiModel.rowValue.text = modelLabel()
-                    toast("已切换模型：${e.label}")
-                    dialog.dismiss()
-                }
+                Prefs.aiModel = official[which]
+                binding.rowAiModel.rowValue.text = modelLabel()
+                toast("已切换模型：${official[which]}")
+                dialog.dismiss()
             }
             .setNegativeButton("关闭", null)
-            .show()
-    }
-
-    private fun showCustomModelDialog() {
-        val et = EditText(this).apply {
-            hint = "模型 id，如 deepseek-flash"
-            setText(if (Prefs.aiModel in listOf(Prefs.AI_MODEL_CHAT, Prefs.AI_MODEL_REASONER)) "" else Prefs.aiModel)
-            setSingleLine(true)
-        }
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val wrap = android.widget.FrameLayout(this).apply {
-            setPadding(pad, pad / 2, pad, 0)
-            addView(et)
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("自定义模型名")
-            .setMessage("直接填写模型 id（以官方 /models 返回或接口文档为准），保存后立即生效。")
-            .setView(wrap)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("保存") { _, _ ->
-                val v = et.text.toString().trim()
-                if (v.isEmpty()) {
-                    toast("模型名不能为空")
-                } else {
-                    Prefs.aiModel = v
-                    binding.rowAiModel.rowValue.text = modelLabel()
-                    toast("已切换模型：$v")
-                }
-            }
             .show()
     }
 
