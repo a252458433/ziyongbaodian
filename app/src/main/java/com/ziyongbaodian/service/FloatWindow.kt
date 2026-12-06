@@ -62,6 +62,12 @@ class FloatWindow(private val service: AccessibilityService) {
     /** AI 请求序号：新题出现或卡片重建时旧响应作废 */
     private var aiSeq = 0
 
+    /** AI 是否在途（展示"思考中"期间，别的状态不得覆盖卡片） */
+    private var aiPending = false
+
+    /** 当前 query 的 AI 尝试次数（临时性失败自动重试 1 次） */
+    private var aiAttempts = 0
+
     /**
      * 真实屏幕尺寸（把状态栏 / 导航条算进去）。
      * resources.displayMetrics 给的是「应用可用区域」，比真机屏幕矮一条导航条
@@ -297,11 +303,23 @@ class FloatWindow(private val service: AccessibilityService) {
         maybeAskAi(query)
     }
 
+    /** 屏幕上没有读到足够的文字（图片题 / 范围过小 / 节点未暴露）时的提示 */
+    fun showTooFewText() {
+        val b = card ?: return
+        if (currentQuestion != null || aiPending) return
+        b.tvAnswerLabel.text = "答案"
+        b.tvAnswer.setTextColor(idleColor())
+        b.tvAnswer.text = "文字过少"
+        b.tvContent.text =
+            "屏幕上没读到足够的文字。\n\n可能原因：\n· 题目是图片 / 画布渲染，无障碍读不到文字\n· 检测范围框得太小，把题目裁掉了\n\n· 点左上角框选图标重设范围\n· 或换文字版题目页面"
+    }
+
     /**
      * 本地未命中时的 DeepSeek 兜底：开关开启且 Key 已填才发起请求。
      * 展示期间来了新题目（aiSeq 变化）或卡片被收起，旧响应直接丢弃。
+     * 临时性失败（网络 / 5xx）30 秒后自动重试 1 次；40x 类（Key 无效 / 余额）不重试。
      */
-    private fun maybeAskAi(query: String) {
+    private fun maybeAskAi(query: String, isRetry: Boolean = false) {
         if (!Prefs.aiReady()) return
         val b = card ?: return
         val token = ++aiSeq
@@ -309,14 +327,19 @@ class FloatWindow(private val service: AccessibilityService) {
         val model = Prefs.aiModel
         val dark = Prefs.floatDark
 
+        aiAttempts = if (isRetry) aiAttempts + 1 else 1
+        aiPending = true
+
         b.tvAnswerLabel.text = "AI 解答"
         b.tvAnswerLabel.setTextColor(if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
         b.tvAnswer.setTextColor(idleColor())
-        b.tvAnswer.text = "DeepSeek 思考中…"
+        b.tvAnswer.text =
+            if (isRetry) "DeepSeek 重试中（第 $aiAttempts 次）…" else "DeepSeek 思考中…"
 
         aiExecutor.execute {
             val result = DeepSeekClient.ask(apiKey, model, query)
             mainHandler.post {
+                aiPending = false
                 val cb = card ?: return@post
                 // 已被新题 / 新一轮 AI 请求覆盖，或卡片已收起 → 丢弃
                 if (token != aiSeq || currentQuestion != null || currentQuery != query) return@post
@@ -373,6 +396,20 @@ class FloatWindow(private val service: AccessibilityService) {
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                     }
+                    // 模型表示无法确定题目 → 大概率检测范围裁掉了题干 / 题目未完整出现在屏幕
+                    if (ansText.contains("无法确定") || ansText.contains("无法作答") ||
+                        ansText.contains("信息不完整") || ansText.contains("无法判断")
+                    ) {
+                        val tip = if (Prefs.range() != null)
+                            "\n\n· 已框选检测范围：题目可能被裁掉，点左上角框选图标重设全屏"
+                        else
+                            "\n\n· 若题干没显示全，滚动页面让题目完整出现在屏幕中间再识别"
+                        sb.append(tip)
+                        sp.setSpan(
+                            ForegroundColorSpan(hintColor),
+                            sb.length - tip.length, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
                     cb.tvContent.setTextColor(normalColor)
                     cb.tvContent.textSize = Prefs.textSize.toFloat()
                     cb.tvContent.text = sp
@@ -384,6 +421,17 @@ class FloatWindow(private val service: AccessibilityService) {
                     val preview = if (query.length > 70) query.take(70) + "…" else query
                     cb.tvContent.text =
                         "已识别：\n$preview\n\nDeepSeek 调用失败：$reason\n\n· 请在 设置 → AI 兜底 检查网络与 API Key\n· Key 余额不足或模型名有误也会导致失败"
+                    // 临时性错误（网络 / 5xx）30 秒后自动重试 1 次；40x 类不重试
+                    val transient = !reason.contains("HTTP 4") && aiAttempts < 2
+                    if (transient) {
+                        android.util.Log.w("FloatWindow", "AI retry in 30s: $reason")
+                        mainHandler.postDelayed({
+                            val c2 = card ?: return@postDelayed
+                            if (currentQuestion == null && currentQuery == query && Prefs.aiReady()) {
+                                maybeAskAi(query, isRetry = true)
+                            }
+                        }, 30_000)
+                    }
                 }
             }
         }

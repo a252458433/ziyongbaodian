@@ -138,11 +138,27 @@ class ScreenSearchService : AccessibilityService() {
 
         val sb = StringBuilder()
         collect(root, range, sb, 0, intArrayOf(0))
-        val raw = sb.toString().trim()
-        if (raw.length < 8) return
+        var raw = sb.toString().trim()
+        var src = "filtered"
+        // 双通道兜底：过滤后文字太少（检测范围裁掉了题目 / 页面结构特殊）→ 用整屏原文重抓
+        if (raw.length < 8) {
+            val full = grabRawScreen()
+            if (full.length > raw.length) { raw = full; src = "full" }
+        }
         val query = if (raw.length > 1200) raw.substring(0, 1200) else raw
         if (query == lastQuery) return
         lastQuery = query
+
+        if (raw.length < 8) {
+            // 屏幕上确实没有可读文字：可能是图片题 / WebView 未暴露节点
+            android.util.Log.d("ScreenSearch", "detectOnce: too few chars (${raw.length})")
+            float?.showTooFewText()
+            return
+        }
+        android.util.Log.d(
+            "ScreenSearch",
+            "detectOnce: src=$src chars=${raw.length} range=${range != null}"
+        )
 
         float?.setStatus("识别中…")
         busy = true
@@ -190,6 +206,31 @@ class ScreenSearchService : AccessibilityService() {
         val count = node.childCount
         for (i in 0 until count) {
             collect(node.getChild(i), range, sb, depth + 1, counter)
+        }
+    }
+
+    /**
+     * 整屏原文抓取：不做选项标记过滤、不做范围裁剪。
+     * 当 policy 过滤后的文本太少时（范围框裁掉题目 / 页面结构特殊），用它兜底。
+     */
+    fun grabRawScreen(): String {
+        val root = rootInActiveWindow ?: return ""
+        val sb = StringBuilder()
+        collectRaw(root, sb, 0, intArrayOf(0))
+        return sb.toString().trim()
+    }
+
+    private fun collectRaw(node: AccessibilityNodeInfo?, sb: StringBuilder, depth: Int, counter: IntArray) {
+        if (node == null || depth > 40 || counter[0] > 1500) return
+        counter[0]++
+        val text = node.text?.toString()?.trim()
+        if (!text.isNullOrEmpty() && node.isVisibleToUser) {
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(text)
+        }
+        val count = node.childCount
+        for (i in 0 until count) {
+            collectRaw(node.getChild(i), sb, depth + 1, counter)
         }
     }
 
