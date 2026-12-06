@@ -27,12 +27,20 @@ object DeepSeekClient {
     private const val MAX_QUERY_CHARS = 1500
 
     private const val SYSTEM_PROMPT =
-        "你是一个严谨的中文答题助手。用户会发给你从屏幕上识别到的题目文本，" +
-            "可能包含题干和 A/B/C/D 等选项，也可能有乱码或无关文字。\n" +
-            "请忽略无关文字，只回答真正的题目。输出格式严格如下：\n" +
-            "第一行：答案：<选项字母或选项内容>（判断题输出 正确 或 错误）\n" +
+        "你是一个严谨的中文考试答题助手。用户会发给你从屏幕上识别到的题目文本，" +
+            "可能包含题干和 A/B/C/D/E 等选项，也可能有识别噪声或无关文字（页头、按钮、导航等）。\n" +
+            "请忽略无关文字，找到真正的题目作答。作答前先判断题型：\n" +
+            "· 题目标注「多选题 / 多项选择题 / X型题」，或题目明显有多个正确答案 → 多选题\n" +
+            "· 只有 对/错 两个选项 → 判断题\n" +
+            "· 其余默认单选题\n" +
+            "答案要求：\n" +
+            "· 单选题输出一个字母\n" +
+            "· 多选题必须输出所有正确选项的字母，按顺序连写（如 AC、ABD），绝不能只给一个\n" +
+            "· 判断题输出 正确 或 错误\n" +
+            "输出格式严格如下：\n" +
+            "第一行：答案：<字母连写，如 B 或 AC；判断题输出 正确 或 错误>\n" +
             "第二行起：用不超过两句话简要说明理由。\n" +
-            "如果题目不完整或缺选项，按最可能的意图作答，并在末尾加一行：（题目信息不完整，仅供参考）"
+            "如果题目信息不完整，按最可能的意图作答，并在末尾加一行：（题目信息不完整，仅供参考）"
 
     /** 单次请求结果：成功时 answer 非空；失败时 error 描述原因 */
     data class AiResult(val answer: String?, val error: String?)
@@ -52,7 +60,7 @@ object DeepSeekClient {
             put("model", if (model.isBlank()) "deepseek-chat" else model)
             put("stream", false)
             put("temperature", 0.2)
-            put("max_tokens", 512)
+            put("max_tokens", 2048)
             put(
                 "messages",
                 JSONArray()
@@ -98,7 +106,8 @@ object DeepSeekClient {
                 }
             }
         } catch (e: Exception) {
-            AiResult(null, e.message ?: e.javaClass.simpleName)
+            val msg = e.message
+            AiResult(null, if (msg.isNullOrBlank()) e.javaClass.simpleName else msg)
         } finally {
             conn?.disconnect()
         }
