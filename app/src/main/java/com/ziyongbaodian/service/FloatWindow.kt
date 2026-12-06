@@ -363,51 +363,58 @@ class FloatWindow(private val service: AccessibilityService) {
 
                     val sb = StringBuilder()
                     sb.append("识别到的题目：\n")
-                    val qStart = sb.length
+                    val h1End = sb.length
                     sb.append(qPreview)
+                    val qEnd = sb.length
                     sb.append("\n\n")
-                    val sepEnd = sb.length
                     sb.append("DeepSeek 解答 · 仅供参考：\n")
-                    val aStart = sb.length
+                    val h2End = sb.length
                     sb.append(ansText)
+                    val ansEnd = sb.length
+
+                    // 模型表示无法确定题目 → 大概率识别范围裁掉了题干 / 题目未完整出现在屏幕。
+                    // 引导文字必须在 SpannableString 创建之前追加，否则 setSpan 位置越界会崩溃。
+                    val uncertain = ansText.contains("无法确定") || ansText.contains("无法作答") ||
+                        ansText.contains("信息不完整") || ansText.contains("无法判断")
+                    if (uncertain) {
+                        sb.append(
+                            if (Prefs.range() != null)
+                                "\n\n· 已框选识别范围：题目可能被裁掉，点左上角框选图标调整范围"
+                            else
+                                "\n\n· 点左上角框选图标，把识别范围框住题目区域后重试"
+                        )
+                    }
 
                     val sp = SpannableString(sb.toString())
                     // 两个小节标题用淡色弱化
-                    sp.setSpan(ForegroundColorSpan(hintColor), 0, qStart, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    sp.setSpan(ForegroundColorSpan(hintColor), 0, h1End, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     sp.setSpan(
-                        ForegroundColorSpan(hintColor), qStart + qPreview.length, sepEnd,
+                        ForegroundColorSpan(hintColor), qEnd, h2End,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                     // 解答首行（答案行）用答案色加粗，其余解析用正文色
                     val firstLineLen = ansText.lines().firstOrNull()?.length ?: 0
                     if (firstLineLen > 0) {
                         sp.setSpan(
-                            ForegroundColorSpan(answerColor), aStart, aStart + firstLineLen,
+                            ForegroundColorSpan(answerColor), h2End, h2End + firstLineLen,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                         sp.setSpan(
-                            StyleSpan(Typeface.BOLD), aStart, aStart + firstLineLen,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                    }
-                    if (aStart + firstLineLen < sb.length) {
-                        sp.setSpan(
-                            ForegroundColorSpan(normalColor), aStart + firstLineLen, sb.length,
+                            StyleSpan(Typeface.BOLD), h2End, h2End + firstLineLen,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                     }
-                    // 模型表示无法确定题目 → 大概率识别范围裁掉了题干 / 题目未完整出现在屏幕
-                    if (ansText.contains("无法确定") || ansText.contains("无法作答") ||
-                        ansText.contains("信息不完整") || ansText.contains("无法判断")
-                    ) {
-                        val tip = if (Prefs.range() != null)
-                            "\n\n· 已框选识别范围：题目可能被裁掉，点左上角框选图标调整范围"
-                        else
-                            "\n\n· 点左上角框选图标，把识别范围框住题目区域后重试"
-                        sb.append(tip)
+                    if (h2End + firstLineLen < ansEnd) {
                         sp.setSpan(
-                            ForegroundColorSpan(hintColor),
-                            sb.length - tip.length, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                            ForegroundColorSpan(normalColor), h2End + firstLineLen, ansEnd,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                    // 引导 tip 尾段淡色
+                    if (uncertain && sb.length > ansEnd) {
+                        sp.setSpan(
+                            ForegroundColorSpan(hintColor), ansEnd, sb.length,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                     }
                     cb.tvContent.setTextColor(normalColor)

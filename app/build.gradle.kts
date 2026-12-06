@@ -19,7 +19,7 @@ android {
         applicationId = "com.ziyongbaodian"
         minSdk = 23
         targetSdk = 34
-        versionCode = 34
+        versionCode = 35
         versionName = "1.8.9"
         vectorDrawables.useSupportLibrary = true
     }
