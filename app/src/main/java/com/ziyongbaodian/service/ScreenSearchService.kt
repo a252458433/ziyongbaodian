@@ -155,6 +155,15 @@ class ScreenSearchService : AccessibilityService() {
             "detectOnce: chars=${raw.length} range=${range != null}"
         )
 
+        // 题型提示：识别文本里有题型标记时，显式告知模型（多选必须给全部选项字母）
+        val typeHint = when {
+            Regex("X型题|多选题|多项选择题|不定项").containsMatchIn(query) ->
+                "注意：本题为多选题，可能有多个正确答案，必须输出所有正确选项的字母连写。"
+            Regex("判断题|对\\s*[/、]?\\s*错").containsMatchIn(query) ->
+                "注意：本题为判断题，输出 正确 或 错误。"
+            else -> ""
+        }
+
         float?.setStatus("识别中…")
         busy = true
         executor.execute {
@@ -167,7 +176,7 @@ class ScreenSearchService : AccessibilityService() {
                 busy = false
                 val f = float ?: return@post
                 if (hit == null) {
-                    f.showNoMatch(query)
+                    f.showNoMatch(query, typeHint)
                 } else {
                     if (hit.question.id != lastQid) {
                         lastQid = hit.question.id
@@ -206,13 +215,18 @@ class ScreenSearchService : AccessibilityService() {
 
     /** 过滤 "A"、"B" 这类型号标记与"出题：""来源："这类页脚 */
     private fun policy(text: String): Boolean {
+        val t = text.trim()
+        // 题型标题行（「三、X型题」「多选题」「判断题」等）强制保留：
+        // 流式页面靠它判断题型，是 AI 多选作答的关键信息
+        if (t.length <= 12 && (t.contains("型题") || t.contains("选择题") ||
+                    t.contains("判断题") || t.contains("不定项"))
+        ) return true
         if (text.startsWith("出题：") || text.startsWith("推荐：") || text.startsWith("来源：")) return false
         if (alwaysSkip) return false
         if (nextSkip) {
             nextSkip = false
             return true
         }
-        val t = text.trim()
         if (t.isEmpty()) return false
         val c = t.uppercase()[0]
         val idx = c - 'A'

@@ -55,6 +55,9 @@ class FloatWindow(private val service: AccessibilityService) {
     private var currentQuestion: Question? = null
     private var currentQuery: String = ""
 
+    /** 题型提示（detectOnce 从识别文本检测），AI 请求时拼在题目文本后 */
+    private var currentTypeHint: String = ""
+
     // ---------------- DeepSeek AI 兜底 ----------------
     private val mainHandler = Handler(Looper.getMainLooper())
     private val aiExecutor = Executors.newSingleThreadExecutor()
@@ -290,10 +293,11 @@ class FloatWindow(private val service: AccessibilityService) {
     fun setStatus(text: String) {
     }
 
-    fun showNoMatch(query: String) {
+    fun showNoMatch(query: String, typeHint: String = "") {
         val b = card ?: return
         currentQuestion = null
         currentQuery = query
+        currentTypeHint = typeHint
         b.tvAnswerLabel.text = "答案"
         b.tvAnswer.setTextColor(idleColor())
         b.tvAnswer.text = "未匹配到"
@@ -337,7 +341,7 @@ class FloatWindow(private val service: AccessibilityService) {
             if (isRetry) "DeepSeek 重试中（第 $aiAttempts 次）…" else "DeepSeek 思考中…"
 
         aiExecutor.execute {
-            val result = DeepSeekClient.ask(apiKey, model, query)
+            val result = DeepSeekClient.ask(apiKey, model, query, currentTypeHint)
             mainHandler.post {
                 aiPending = false
                 val cb = card ?: return@post

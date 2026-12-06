@@ -47,25 +47,30 @@ object DeepSeekClient {
 
     /**
      * 同步调用（调用方自行放到后台线程）。
+     * reasoning_effort=low：答题任务简单，low 档推理快且不会耗尽 max_tokens
+     * （官方思考型模型在默认 high 档下推理可能把额度耗尽导致 content 为空）。
      * @param apiKey 用户在设置里填的 DeepSeek API Key
-     * @param model  deepseek-chat 或 deepseek-reasoner
+     * @param model  官方 /models 返回的模型 id
      * @param query  屏幕上识别到的题目文本
+     * @param extraNote 题型提示（如「本题为多选题…」），拼在题目文本之后
      */
-    fun ask(apiKey: String, model: String, query: String): AiResult {
+    fun ask(apiKey: String, model: String, query: String, extraNote: String = ""): AiResult {
         val key = apiKey.trim()
         if (key.isEmpty()) return AiResult(null, "未配置 API Key")
         val q = if (query.length > MAX_QUERY_CHARS) query.take(MAX_QUERY_CHARS) else query
+        val userText = if (extraNote.isBlank()) q else "$q\n\n$extraNote"
 
         val body = JSONObject().apply {
             put("model", if (model.isBlank()) "deepseek-chat" else model)
             put("stream", false)
             put("temperature", 0.2)
             put("max_tokens", 2048)
+            put("reasoning_effort", "low")
             put(
                 "messages",
                 JSONArray()
                     .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
-                    .put(JSONObject().put("role", "user").put("content", q))
+                    .put(JSONObject().put("role", "user").put("content", userText))
             )
         }
 
