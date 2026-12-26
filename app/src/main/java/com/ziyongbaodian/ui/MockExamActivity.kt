@@ -317,7 +317,6 @@ class MockExamActivity : BaseActivity() {
     private inner class PaperAdapter : RecyclerView.Adapter<PaperAdapter.VH>() {
 
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
-            val tvState: TextView = v.findViewById(R.id.tv_qstate)
             val tvStem: TextView = v.findViewById(R.id.tv_qstem)
             val llOptions: LinearLayout = v.findViewById(R.id.ll_qoptions)
             val tvAns: TextView = v.findViewById(R.id.tv_qans)
@@ -387,21 +386,6 @@ class MockExamActivity : BaseActivity() {
             }
 
             if (submitted) {
-                h.tvState.text = when {
-                    !answeredAt(pos) -> "未答"
-                    isCorrectAt(pos) -> "答对"
-                    else -> "答错"
-                }
-                h.tvState.setTextColor(
-                    ContextCompat.getColor(
-                        this@MockExamActivity,
-                        when {
-                            !answeredAt(pos) -> R.color.text_hint
-                            isCorrectAt(pos) -> R.color.ok
-                            else -> R.color.err
-                        }
-                    )
-                )
                 h.tvAns.visibility = View.VISIBLE
                 // 正确答案的字母按屏幕顺序标；带上内容，乱序后照样能对照
                 val ansDisp = order.withIndex().filter { ansSet.contains(it.value) }.map { it.index }
@@ -414,8 +398,6 @@ class MockExamActivity : BaseActivity() {
                 }
                 h.tvAns.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.ok))
             } else {
-                h.tvState.text = if (picked.isEmpty()) "未答" else "已答"
-                h.tvState.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.text_hint))
                 h.tvAns.visibility = View.GONE
             }
         }

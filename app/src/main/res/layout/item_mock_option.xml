@@ -3,15 +3,15 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="12dp"
+    android:layout_marginBottom="8dp"
     android:background="@drawable/bg_exam_option"
     android:gravity="center_vertical"
-    android:minHeight="68dp"
+    android:minHeight="52dp"
     android:orientation="horizontal"
     android:paddingStart="16dp"
-    android:paddingTop="14dp"
+    android:paddingTop="10dp"
     android:paddingEnd="16dp"
-    android:paddingBottom="14dp">
+    android:paddingBottom="10dp">
 
     <View
         android:id="@+id/v_control"
