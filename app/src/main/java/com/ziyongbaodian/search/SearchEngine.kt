@@ -157,24 +157,6 @@ class SearchEngine {
         ).take(topN)
     }
 
-    /**
-     * 指定题目池内按「题干完整出现在查询文本里」直连匹配（模拟考试试卷用）。
-     * 试卷题目、答案、屏幕顺序全部已知，只要识别到题干就能锁定题目，
-     * 不依赖框到多少选项，也不受兄弟题共享前缀干扰。
-     */
-    fun bestFromPool(query: String, pool: List<Question>): SearchHit? {
-        if (pool.isEmpty()) return null
-        val clean = normQuery(query)
-        if (clean.length < 6) return null
-        for (q in pool) {
-            val stem = norm(stripMeta(q.q))
-            if (stem.length >= 6 && clean.contains(stem)) {
-                return SearchHit(q, 0.0, stem.length, 1.0)
-            }
-        }
-        return null
-    }
-
     /** 题库选项里有几个还没出现在识别文本里（判断是否需要向下补采选项） */
     fun missingOptions(q: Question, query: String): Int {
         val clean = normQuery(query)

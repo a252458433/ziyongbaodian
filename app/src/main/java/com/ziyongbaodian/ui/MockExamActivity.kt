@@ -19,7 +19,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.ziyongbaodian.R
 import com.ziyongbaodian.data.Bank
 import com.ziyongbaodian.data.Db
-import com.ziyongbaodian.data.MockExamSession
 import com.ziyongbaodian.data.Question
 import com.ziyongbaodian.data.Tiku
 import com.ziyongbaodian.databinding.ActivityMockExamBinding
@@ -75,7 +74,6 @@ class MockExamActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
-        MockExamSession.clear()
         timerRun = false
         handler.removeCallbacks(timerTick)
         super.onDestroy()
@@ -132,9 +130,6 @@ class MockExamActivity : BaseActivity() {
             fill.forEach { pickedIds.add(it.id) }
 
             val composed = singles + multis + judges + fill
-            // 试卷直连：浮窗识别到题干后与内存试卷对号，答案与屏幕选项顺序全已知
-            val displayOrders = composed.associate { it.id to displayOrder(it) }
-            MockExamSession.setPaper(composed, displayOrders)
             val info = "单选 ${singles.size} · 多选 ${multis.size} · 判断 ${judges.size}" +
                 (if (fill.isNotEmpty()) " · 补充 ${fill.size}" else "") +
                 " · 每题 1 分，共 ${composed.size} 分"

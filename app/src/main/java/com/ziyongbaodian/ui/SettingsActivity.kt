@@ -55,6 +55,7 @@ class SettingsActivity : BaseActivity() {
         setupPracticeRows()
         setupBankRows()
         setupAiRows()
+        setupShuffleRow()
         setupOtherRows()
         refreshSummaries()
     }
@@ -468,6 +469,18 @@ class SettingsActivity : BaseActivity() {
         }
     }
 
+    // ==================== 乱序模式 ====================
+
+    private fun setupShuffleRow() {
+        binding.swShuffle.rowTitle.text = "乱序模式"
+        binding.swShuffle.rowDesc.text = "识别到题干与全部选项才出答案，字母与屏幕一一对应（选项打乱的题库用）"
+        binding.swShuffle.rowSwitch.isChecked = Prefs.strictShuffleMode
+        binding.swShuffle.rowSwitch.setOnCheckedChangeListener { _, checked ->
+            Prefs.strictShuffleMode = checked
+            toast(if (checked) "乱序模式已开启" else "乱序模式已关闭")
+        }
+    }
+
     // ==================== AI 兜底（DeepSeek） ====================
 
     private fun setupAiRows() {
@@ -609,6 +622,7 @@ class SettingsActivity : BaseActivity() {
         binding.sliderBallAlpha.rowSeek.progress =
             (Prefs.ballAlpha - Prefs.MIN_BALL_ALPHA).coerceIn(0, Prefs.MAX_BALL_ALPHA - Prefs.MIN_BALL_ALPHA)
         binding.swAi.rowSwitch.isChecked = Prefs.aiEnabled
+        binding.swShuffle.rowSwitch.isChecked = Prefs.strictShuffleMode
         binding.rowAiKey.rowValue.text = maskedKey()
         binding.rowAiModel.rowValue.text = modelLabel()
         refreshSummaries()

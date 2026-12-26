@@ -12,9 +12,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.ziyongbaodian.data.Bank
 import com.ziyongbaodian.data.Db
-import com.ziyongbaodian.data.MockExamSession
 import com.ziyongbaodian.data.Prefs
-import com.ziyongbaodian.data.SearchHit
 import java.util.concurrent.Executors
 
 /**
@@ -167,17 +165,16 @@ class ScreenSearchService : AccessibilityService() {
             android.util.Log.d("ScreenSearch", "query=${sb}")
         }
 
-        // 第一轮：模拟考试试卷直连优先（识别到题干即锁定题目，不依赖框全选项），
-        // 否则走常规题库检索
+        // 第一轮：常规题库检索
         val hit1 = try {
-            bestOf(query)
+            Bank.best(query)
         } catch (t: Throwable) {
-            android.util.Log.d("ScreenSearch", "bestOf threw: $t")
+            android.util.Log.d("ScreenSearch", "best threw: $t")
             null
         }
         android.util.Log.d(
             "ScreenSearch",
-            "hit1=${hit1?.question?.id ?: -1} bankReady=${Bank.ready} bankSize=${Bank.questions.size} examActive=${MockExamSession.active}"
+            "hit1=${hit1?.question?.id ?: -1} bankReady=${Bank.ready} bankSize=${Bank.questions.size}"
         )
 
         // 第二轮：题干命中但选项没读全（被识别范围框住）→
@@ -198,7 +195,7 @@ class ScreenSearchService : AccessibilityService() {
             val query2 = if (raw2.length > 1200) raw2.substring(0, 1200) else raw2
             if (query2.length > query.length) {
                 val hit2 = try {
-                    bestOf(query2)
+                    Bank.best(query2)
                 } catch (_: Throwable) {
                     null
                 }
@@ -239,14 +236,6 @@ class ScreenSearchService : AccessibilityService() {
             }
         }
     }
-
-    /** 检索优先级：模拟考试进行中先和内存试卷直连（题干命中即锁定），否则常规题库检索 */
-    private fun bestOf(query: String): SearchHit? =
-        if (MockExamSession.active) {
-            Bank.engine.bestFromPool(query, MockExamSession.paper) ?: Bank.best(query)
-        } else {
-            Bank.best(query)
-        }
 
     private fun collect(
         node: AccessibilityNodeInfo?,
