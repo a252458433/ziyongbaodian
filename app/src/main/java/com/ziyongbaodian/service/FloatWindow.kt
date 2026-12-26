@@ -71,6 +71,55 @@ class FloatWindow(private val service: AccessibilityService) {
     /** 当前 query 的 AI 尝试次数（临时性失败自动重试 1 次） */
     private var aiAttempts = 0
 
+    /** AI 答案短期缓存：key=归一化 query，value=(答案, 时间戳)。避免滚动回看同一题重复烧 token */
+    private data class AiCacheEntry(val answer: String, val at: Long)
+    private val aiCache = object : LinkedHashMap<String, AiCacheEntry>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AiCacheEntry>): Boolean =
+            size > 30
+    }
+    private val aiCacheTtlMs = 10 * 60 * 1000L
+
+    /**
+     * 识别文本是否「像一道题」：至少 2 个选项行（A./B. 标记 或 独立的对/错行）
+     * 且剔除选项行后题干 ≥ 10 字。不满足 → 大概率是设置页/首页等无题界面，
+     * 不触发 AI 兜底，省 token。
+     */
+    private fun looksLikeQuestion(raw: String): Boolean {
+        var letterOpts = 0
+        var judgeA = false
+        var judgeB = false
+        for (line in raw.split('\n')) {
+            val t = line.trim()
+            when {
+                t.length >= 2 && t[0] in 'A'..'H' &&
+                    (t.length == 2 || t[1] in ".．、,，:：)）]" || t[1] == '　' || t[1] == ' ') ->
+                    letterOpts++
+                t == "对" || t == "正确" || t == "√" -> judgeA = true
+                t == "错" || t == "错误" || t == "×" -> judgeB = true
+            }
+        }
+        val optCount = maxOf(letterOpts, if (judgeA && judgeB) 2 else 0)
+        if (optCount < 2) return false
+        val stemLen = Bank.engine.normQueryNoOpts(raw).length
+        return stemLen >= 10
+    }
+
+    private fun aiCacheKey(query: String): String = Bank.engine.normQueryNoOpts(query).take(120)
+
+    /** 查缓存：命中且未过期返回答案文本 */
+    private fun aiCacheGet(query: String): String? {
+        synchronized(aiCache) {
+            val e = aiCache[aiCacheKey(query)] ?: return null
+            return if (System.currentTimeMillis() - e.at <= aiCacheTtlMs) e.answer else null
+        }
+    }
+
+    private fun aiCachePut(query: String, answer: String) {
+        synchronized(aiCache) {
+            aiCache[aiCacheKey(query)] = AiCacheEntry(answer, System.currentTimeMillis())
+        }
+    }
+
     /**
      * 真实屏幕尺寸（把状态栏 / 导航条算进去）。
      * resources.displayMetrics 给的是「应用可用区域」，比真机屏幕矮一条导航条
@@ -326,6 +375,16 @@ class FloatWindow(private val service: AccessibilityService) {
     private fun maybeAskAi(query: String, isRetry: Boolean = false) {
         if (!Prefs.aiReady()) return
         val b = card ?: return
+        // 无题界面（设置页/首页等）不触发 AI，省 token
+        if (!looksLikeQuestion(query)) return
+        // 10 分钟内问过的题直接用缓存答案，不重复提交
+        if (!isRetry) {
+            val cached = aiCacheGet(query)
+            if (cached != null) {
+                showAiAnswer(query, cached, dark = Prefs.floatDark)
+                return
+            }
+        }
         val token = ++aiSeq
         val apiKey = Prefs.aiApiKey
         val model = Prefs.aiModel
@@ -347,84 +406,9 @@ class FloatWindow(private val service: AccessibilityService) {
                 val cb = card ?: return@post
                 // 已被新题 / 新一轮 AI 请求覆盖，或卡片已收起 → 丢弃
                 if (token != aiSeq || currentQuestion != null || currentQuery != query) return@post
-                val answerColor = Prefs.answerColor
                 if (result.error == null && !result.answer.isNullOrBlank()) {
-                    val lines = result.answer.trim().lines()
-                    val first = lines.firstOrNull()
-                        ?.removePrefix("答案：")
-                        ?.removePrefix("答案:")
-                        ?.trim()
-                    cb.tvAnswerLabel.text = "AI 解答"
-                    cb.tvAnswerLabel.setTextColor(if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
-                    cb.tvAnswer.setTextColor(answerColor)
-                    cb.tvAnswer.text = if (first.isNullOrBlank()) result.answer.trim() else first
-
-                    // ---- 内容区：识别到的题目 + AI 解答，上下对照 ----
-                    val normalColor = if (dark) Prefs.questionColor else 0xFF111827.toInt()
-                    val hintColor = if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt()
-                    val qPreview = if (query.length > 400) query.take(400) + "…" else query
-                    val ansText = result.answer.trim()
-
-                    val sb = StringBuilder()
-                    sb.append("识别到的题目：\n")
-                    val h1End = sb.length
-                    sb.append(qPreview)
-                    val qEnd = sb.length
-                    sb.append("\n\n")
-                    sb.append("${Prefs.aiProviderLabel} 解答 · 仅供参考：\n")
-                    val h2End = sb.length
-                    sb.append(ansText)
-                    val ansEnd = sb.length
-
-                    // 模型表示无法确定题目 → 大概率识别范围裁掉了题干 / 题目未完整出现在屏幕。
-                    // 引导文字必须在 SpannableString 创建之前追加，否则 setSpan 位置越界会崩溃。
-                    val uncertain = ansText.contains("无法确定") || ansText.contains("无法作答") ||
-                        ansText.contains("信息不完整") || ansText.contains("无法判断")
-                    if (uncertain) {
-                        sb.append(
-                            if (Prefs.range() != null)
-                                "\n\n· 已框选识别范围：题目可能被裁掉，点左上角框选图标调整范围"
-                            else
-                                "\n\n· 点左上角框选图标，把识别范围框住题目区域后重试"
-                        )
-                    }
-
-                    val sp = SpannableString(sb.toString())
-                    // 两个小节标题用淡色弱化
-                    sp.setSpan(ForegroundColorSpan(hintColor), 0, h1End, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    sp.setSpan(
-                        ForegroundColorSpan(hintColor), qEnd, h2End,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                    // 解答首行（答案行）用答案色加粗，其余解析用正文色
-                    val firstLineLen = ansText.lines().firstOrNull()?.length ?: 0
-                    if (firstLineLen > 0) {
-                        sp.setSpan(
-                            ForegroundColorSpan(answerColor), h2End, h2End + firstLineLen,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                        sp.setSpan(
-                            StyleSpan(Typeface.BOLD), h2End, h2End + firstLineLen,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                    }
-                    if (h2End + firstLineLen < ansEnd) {
-                        sp.setSpan(
-                            ForegroundColorSpan(normalColor), h2End + firstLineLen, ansEnd,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                    }
-                    // 引导 tip 尾段淡色
-                    if (uncertain && sb.length > ansEnd) {
-                        sp.setSpan(
-                            ForegroundColorSpan(hintColor), ansEnd, sb.length,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                    }
-                    cb.tvContent.setTextColor(normalColor)
-                    cb.tvContent.textSize = Prefs.textSize.toFloat()
-                    cb.tvContent.text = sp
-                    cb.scroll.scrollTo(0, 0)
+                    aiCachePut(query, result.answer.trim())
+                    showAiAnswer(query, result.answer.trim(), dark)
                 } else {
                     cb.tvAnswer.setTextColor(idleColor())
                     cb.tvAnswer.text = "AI 未答出"
@@ -446,6 +430,84 @@ class FloatWindow(private val service: AccessibilityService) {
                 }
             }
         }
+    }
+
+    /**
+     * 渲染 AI 答案卡片（网络返回与缓存命中共用）。
+     * cached=true 时标题标注「（缓存）」，让用户知道没有重新请求。
+     */
+    private fun showAiAnswer(query: String, ansText: String, dark: Boolean, cached: Boolean = false) {
+        val cb = card ?: return
+        val answerColor = Prefs.answerColor
+        val lines = ansText.lines()
+        val first = lines.firstOrNull()
+            ?.removePrefix("答案：")
+            ?.removePrefix("答案:")
+            ?.trim()
+        cb.tvAnswerLabel.text = "AI 解答" + if (cached) "（缓存）" else ""
+        cb.tvAnswerLabel.setTextColor(if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
+        cb.tvAnswer.setTextColor(answerColor)
+        cb.tvAnswer.text = if (first.isNullOrBlank()) ansText else first
+
+        // ---- 内容区：识别到的题目 + AI 解答，上下对照 ----
+        val normalColor = if (dark) Prefs.questionColor else 0xFF111827.toInt()
+        val hintColor = if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt()
+        val qPreview = if (query.length > 400) query.take(400) + "…" else query
+
+        val sb = StringBuilder()
+        sb.append("识别到的题目：\n")
+        val h1End = sb.length
+        sb.append(qPreview)
+        val qEnd = sb.length
+        sb.append("\n\n")
+        sb.append("${Prefs.aiProviderLabel} 解答 · 仅供参考" + (if (cached) "（缓存）" else "") + "：\n")
+        val h2End = sb.length
+        sb.append(ansText)
+        val ansEnd = sb.length
+
+        // 模型表示无法确定题目 → 大概率识别范围裁掉了题干 / 题目未完整出现在屏幕。
+        // 引导文字必须在 SpannableString 创建之前追加，否则 setSpan 位置越界会崩溃。
+        val uncertain = ansText.contains("无法确定") || ansText.contains("无法作答") ||
+            ansText.contains("信息不完整") || ansText.contains("无法判断")
+        if (uncertain) {
+            sb.append(
+                if (Prefs.range() != null)
+                    "\n\n· 已框选识别范围：题目可能被裁掉，点左上角框选图标调整范围"
+                else
+                    "\n\n· 点左上角框选图标，把识别范围框住题目区域后重试"
+            )
+        }
+
+        val sp = SpannableString(sb.toString())
+        sp.setSpan(ForegroundColorSpan(hintColor), 0, h1End, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sp.setSpan(ForegroundColorSpan(hintColor), qEnd, h2End, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val firstLineLen = ansText.lines().firstOrNull()?.length ?: 0
+        if (firstLineLen > 0) {
+            sp.setSpan(
+                ForegroundColorSpan(answerColor), h2End, h2End + firstLineLen,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            sp.setSpan(
+                StyleSpan(Typeface.BOLD), h2End, h2End + firstLineLen,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        if (h2End + firstLineLen < ansEnd) {
+            sp.setSpan(
+                ForegroundColorSpan(normalColor), h2End + firstLineLen, ansEnd,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        if (uncertain && sb.length > ansEnd) {
+            sp.setSpan(
+                ForegroundColorSpan(hintColor), ansEnd, sb.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
+        cb.tvContent.setTextColor(normalColor)
+        cb.tvContent.textSize = Prefs.textSize.toFloat()
+        cb.tvContent.text = sp
+        cb.scroll.scrollTo(0, 0)
     }
 
     fun showQuestion(q: Question, query: String) {

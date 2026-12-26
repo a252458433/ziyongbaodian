@@ -296,7 +296,7 @@ class SearchEngine {
      * 只剩选项」的场景下凑出假覆盖率，造成错配。
      * 选项内容仍保留在 [normQuery] 的完整文本里，供选项命中/乱序换算使用。
      */
-    private fun normQueryNoOpts(text: String): String {
+    fun normQueryNoOpts(text: String): String {
         val sb = StringBuilder(text.length)
         for (line in text.split('\n')) {
             val t = line.trim()
