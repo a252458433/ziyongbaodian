@@ -28,9 +28,6 @@ class GuideActivity : BaseActivity() {
         binding.btnImport.setOnClickListener {
             startActivity(Intent(this, ImportActivity::class.java))
         }
-        binding.btnDemo.setOnClickListener {
-            startActivity(Intent(this, DemoActivity::class.java))
-        }
     }
 
     override fun onResume() {
