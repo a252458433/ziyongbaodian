@@ -464,8 +464,8 @@ class FloatWindow(private val service: AccessibilityService) {
         // 有些 App 会打乱选项顺序，题库里的「B」到屏幕上可能已经是「C」。
         // 这里从屏幕文字里解析出真实选项，用答案内容反查屏幕上的字母。
         val answerTexts = q.answerIndexes.mapNotNull { q.options.getOrNull(it) }
-        val answerNorms = answerTexts.map { ScreenOptions.norm(it) }
-        val bankNorms = q.options.map { ScreenOptions.norm(it) }
+        val answerNorms = answerTexts.map { ScreenOptions.canon(it) }
+        val bankNorms = q.options.map { ScreenOptions.canon(it) }
         val screen = ScreenOptions.parse(currentQuery).filter { it.text.isNotBlank() }
         // 选项匹配：先精确，再前缀容错——选项在框边被截断时，
         // 屏幕文字是题库选项的前缀（两边都 ≥8 字才认，避免短选项误配）
@@ -474,13 +474,13 @@ class FloatWindow(private val service: AccessibilityService) {
             if (norms.contains(sn)) return true
             return norms.any { (sn.length >= 8 && it.startsWith(sn)) || (it.length >= 8 && sn.startsWith(it)) }
         }
-        val screenHits = screen.count { optMatched(ScreenOptions.norm(it.text), bankNorms) }
-        val screenAnswers = screen.filter { optMatched(ScreenOptions.norm(it.text), answerNorms) }
+        val screenHits = screen.count { optMatched(ScreenOptions.canon(it.text), bankNorms) }
+        val screenAnswers = screen.filter { optMatched(ScreenOptions.canon(it.text), answerNorms) }
         android.util.Log.d(
             "ScreenSearch",
             "render: q=${q.id} opts=${q.options.size} screen=${screen.size} hits=$screenHits " +
                 "ans=${screenAnswers.size}/${answerNorms.size} texts=" +
-                screen.joinToString("|") { "${it.label}:${ScreenOptions.norm(it.text)}" } +
+                screen.joinToString("|") { "${it.label}:${ScreenOptions.canon(it.text)}" } +
                 " bank=[" + bankNorms.joinToString("|") + "]"
         )
         // 只要答案内容在屏幕上被完整找到就按屏幕字母换算（题目匹配已由引擎确认，
@@ -506,9 +506,9 @@ class FloatWindow(private val service: AccessibilityService) {
         var missingOpts: List<String> = emptyList()
         if (Prefs.strictShuffleMode && !(useScreen && screenHits == q.options.size)) {
             strictBlock = true
-            val matchedNs = screen.map { ScreenOptions.norm(it.text) }
+            val matchedNs = screen.map { ScreenOptions.canon(it.text) }
             missingOpts = q.options.filter { t ->
-                val n = ScreenOptions.norm(t)
+                val n = ScreenOptions.canon(t)
                 n.isNotEmpty() && matchedNs.none { m ->
                     m == n || (m.length >= 8 && n.startsWith(m)) || (n.length >= 8 && m.startsWith(n))
                 }
@@ -565,7 +565,7 @@ class FloatWindow(private val service: AccessibilityService) {
             if (answerSet.contains(label)) spans.add(start to sb.length)
         }
         if (q.answerIndexes.isEmpty()) sb.append("\n\n答案：").append(q.ans)
-        if (useScreen && answerLabels != q.answerLabel()) {
+        if (useScreen && !q.isJudge && answerLabels != q.answerLabel()) {
             sb.append("\n\n· 该应用打乱了选项顺序，已按屏幕上的顺序标出正确答案")
         }
         if (!useScreen && answerContent.isNotBlank()) {

@@ -23,7 +23,20 @@ object ScreenOptions {
         if (raw.isBlank()) return emptyList()
         val merged = mergeLetterLines(raw)
         val marks = MARKER.findAll(merged).toList()
-        if (marks.isEmpty()) return emptyList()
+        // 判断题常见形态：选项没有 A/B 字母，只是独立成行的「对」「错」
+        // （或「正确」「错误」「√」「×」）。按屏幕出现顺序映射成 A/B 两项，
+        // 配合 canon() 与题库的「正确/错误」等价比对。
+        if (marks.isEmpty()) {
+            val judge = ArrayList<Opt>()
+            for (line in merged.split('\n')) {
+                val t = line.trim()
+                when (t) {
+                    "对", "正确", "√", "是" -> if (judge.none { it.label == 'A' }) judge.add(Opt('A', t))
+                    "错", "错误", "×", "否" -> if (judge.none { it.label == 'B' }) judge.add(Opt('B', t))
+                }
+            }
+            if (judge.size == 2) return judge.sortedBy { it.label }
+        }
         val out = ArrayList<Opt>()
         var expect = 0
         for (m in marks) {
@@ -82,6 +95,13 @@ object ScreenOptions {
         }
         if (pending != null) out.append(pending).append('\n')
         return out.toString()
+    }
+
+    /** 判断题同义归一化：不同 App 用「对/错」「正确/错误」「√/×」表示同一选项 */
+    fun canon(s: String): String = when (norm(s)) {
+        "对", "正确", "√", "是" -> "正确"
+        "错", "错误", "×", "否" -> "错误"
+        else -> norm(s)
     }
 
     /** 比较用的归一化：去掉空白与常见标点，忽略大小写 */
