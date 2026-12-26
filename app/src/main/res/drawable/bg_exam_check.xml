@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 考试模式 · 多选方框（未选） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <size android:width="20dp" android:height="20dp" />
+    <solid android:color="#FFFFFF" />
+    <stroke android:width="2dp" android:color="#C8CDD6" />
+    <corners android:radius="4dp" />
+</shape>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 考试模式 · 单选圆钮（未选） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <size android:width="20dp" android:height="20dp" />
+    <solid android:color="#FFFFFF" />
+    <stroke android:width="2dp" android:color="#C8CDD6" />
+</shape>

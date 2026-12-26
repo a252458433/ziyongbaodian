@@ -317,8 +317,6 @@ class MockExamActivity : BaseActivity() {
     private inner class PaperAdapter : RecyclerView.Adapter<PaperAdapter.VH>() {
 
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
-            val tvIndex: TextView = v.findViewById(R.id.tv_qindex)
-            val tvType: TextView = v.findViewById(R.id.tv_qtype)
             val tvState: TextView = v.findViewById(R.id.tv_qstate)
             val tvStem: TextView = v.findViewById(R.id.tv_qstem)
             val llOptions: LinearLayout = v.findViewById(R.id.ll_qoptions)
@@ -332,61 +330,57 @@ class MockExamActivity : BaseActivity() {
 
         override fun onBindViewHolder(h: VH, pos: Int) {
             val q = paper[pos]
-            h.tvIndex.text = "第 ${pos + 1} 题"
-            h.tvType.text = q.typeName()
-            h.tvStem.text = q.q
+            h.tvStem.text = "${pos + 1}. ${q.q}"
 
             val picked = pickedAt(pos)
             val ansSet = q.answerIndexes.toSet()
             // 每道题的屏幕选项顺序：抽卷时随机排一次，来回滚动不重排；
             // 判断题的「正确/错误」不打乱。选项内容存原始下标，评分不受影响。
             val order = displayOrder(q)
+            val isMulti = q.isMultiple
+            val offCtrl = if (isMulti) R.drawable.bg_exam_check else R.drawable.bg_exam_radio
+            val onCtrl = if (isMulti) R.drawable.bg_exam_check_on else R.drawable.bg_exam_radio_on
+            val okCtrl = if (isMulti) R.drawable.bg_exam_check_ok else R.drawable.bg_exam_radio_ok
+            val errCtrl = if (isMulti) R.drawable.bg_exam_check_err else R.drawable.bg_exam_radio_err
+
             h.llOptions.removeAllViews()
             val inflater = LayoutInflater.from(this@MockExamActivity)
             for (i in order.indices) {
                 val orig = order[i]
-                val row = inflater.inflate(R.layout.item_option, h.llOptions, false)
-                val ob = ItemOptionBinding.bind(row)
-                ob.tvLetter.text = q.optionLabel(i)
-                ob.tvContent.text = q.options[orig]
+                val row = inflater.inflate(R.layout.item_mock_option, h.llOptions, false)
+                val ctrl: View = row.findViewById(R.id.v_control)
+                val text: TextView = row.findViewById(R.id.tv_text)
+                // 判断题显示「对 / 错」，不带字母前缀；其他题显示「A. 内容」
+                text.text = if (q.isJudge) {
+                    if (orig == 0) "对" else "错"
+                } else {
+                    "${q.optionLabel(i)}. ${q.options[orig]}"
+                }
                 if (submitted) {
-                    // 复核模式：正确项绿 + 勾，错选项红 + 叉
                     val isAns = ansSet.contains(orig)
                     val isPicked = picked.contains(orig)
                     when {
                         isAns -> {
                             row.setBackgroundResource(R.drawable.bg_option_ok)
-                            ob.tvLetter.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.ok))
-                            ob.ivMark.visibility = View.VISIBLE
-                            ob.ivMark.setImageResource(R.drawable.ic_check)
-                            ob.ivMark.imageTintList = android.content.res.ColorStateList.valueOf(
-                                ContextCompat.getColor(this@MockExamActivity, R.color.ok)
-                            )
+                            ctrl.setBackgroundResource(okCtrl)
+                            text.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.ok))
                         }
                         isPicked -> {
                             row.setBackgroundResource(R.drawable.bg_option_err)
-                            ob.tvLetter.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.err))
-                            ob.ivMark.visibility = View.VISIBLE
-                            ob.ivMark.setImageResource(R.drawable.ic_close)
-                            ob.ivMark.imageTintList = android.content.res.ColorStateList.valueOf(
-                                ContextCompat.getColor(this@MockExamActivity, R.color.err)
-                            )
+                            ctrl.setBackgroundResource(errCtrl)
+                            text.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.err))
                         }
                         else -> {
-                            row.setBackgroundResource(R.drawable.bg_option)
-                            ob.ivMark.visibility = View.GONE
+                            row.setBackgroundResource(R.drawable.bg_exam_option)
+                            ctrl.setBackgroundResource(offCtrl)
+                            text.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.text))
                         }
                     }
                 } else {
-                    // 作答模式：已选高亮
-                    if (picked.contains(orig)) {
-                        row.setBackgroundResource(R.drawable.bg_option_ok)
-                        ob.tvLetter.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.ok))
-                    } else {
-                        row.setBackgroundResource(R.drawable.bg_option)
-                        ob.tvLetter.setTextColor(Themes.primary(this@MockExamActivity))
-                    }
-                    ob.ivMark.visibility = View.GONE
+                    val sel = picked.contains(orig)
+                    row.setBackgroundResource(if (sel) R.drawable.bg_exam_option_sel else R.drawable.bg_exam_option)
+                    ctrl.setBackgroundResource(if (sel) onCtrl else offCtrl)
+                    text.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.text))
                     row.setOnClickListener { onPick(pos, orig) }
                 }
                 h.llOptions.addView(row)
@@ -413,7 +407,11 @@ class MockExamActivity : BaseActivity() {
                 val ansDisp = order.withIndex().filter { ansSet.contains(it.value) }.map { it.index }
                 val label = ansDisp.joinToString("") { ('A' + it).toString() }
                 val content = ansDisp.mapNotNull { q.options.getOrNull(order[it]) }.joinToString("；")
-                h.tvAns.text = "正确答案：$label" + if (content.isBlank()) "" else "　$content"
+                h.tvAns.text = if (q.isJudge) {
+                    "正确答案：${if (order.getOrNull(ansDisp.firstOrNull() ?: -1) == 0) "对" else "错"}"
+                } else {
+                    "正确答案：$label" + if (content.isBlank()) "" else "　$content"
+                }
                 h.tvAns.setTextColor(ContextCompat.getColor(this@MockExamActivity, R.color.ok))
             } else {
                 h.tvState.text = if (picked.isEmpty()) "未答" else "已答"
