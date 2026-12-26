@@ -62,10 +62,24 @@ object Prefs {
     const val KEY_AI_ENABLED = "ai_enabled"
     const val KEY_AI_API_KEY = "ai_api_key"
     const val KEY_AI_MODEL = "ai_model"
+    /** AI 服务商：deepseek / zhipu（legacy 旧值统一按 deepseek 处理） */
+    const val KEY_AI_PROVIDER = "ai_provider"
+
+    const val AI_PROVIDER_DEEPSEEK = "deepseek"
+    const val AI_PROVIDER_ZHIPU = "zhipu"
+
+    /** 每个服务商各自保存 Key 与模型，切换时互不覆盖 */
+    const val KEY_AI_KEY_DEEPSEEK = "ai_key_deepseek"
+    const val KEY_AI_KEY_ZHIPU = "ai_key_zhipu"
+    const val KEY_AI_MODEL_DEEPSEEK = "ai_model_deepseek"
+    const val KEY_AI_MODEL_ZHIPU = "ai_model_zhipu"
 
     /** DeepSeek 官方模型名 */
     const val AI_MODEL_CHAT = "deepseek-chat"
     const val AI_MODEL_REASONER = "deepseek-reasoner"
+
+    /** 智谱官方模型名 */
+    const val AI_MODEL_ZHIPU = "glm-5.3-flash"
 
     /** 默认答案：漫画粉（定制版主题色） */
     const val DEFAULT_ANSWER_COLOR = 0xFFF9538F.toInt()
@@ -150,6 +164,17 @@ object Prefs {
 
     fun init(context: Context) {
         sp = context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        // 一次性迁移：旧版只有 ai_api_key / ai_model 两个键，挪到 DeepSeek 专属键下
+        if (!sp.getBoolean("ai_keys_v2", false)) {
+            val e = sp.edit().putBoolean("ai_keys_v2", true)
+            if (!sp.contains(KEY_AI_KEY_DEEPSEEK) && sp.contains(KEY_AI_API_KEY)) {
+                e.putString(KEY_AI_KEY_DEEPSEEK, sp.getString(KEY_AI_API_KEY, "") ?: "")
+            }
+            if (!sp.contains(KEY_AI_MODEL_DEEPSEEK) && sp.contains(KEY_AI_MODEL)) {
+                e.putString(KEY_AI_MODEL_DEEPSEEK, sp.getString(KEY_AI_MODEL, AI_MODEL_CHAT) ?: AI_MODEL_CHAT)
+            }
+            e.apply()
+        }
         // 悬浮球规格调整（26-80dp / 8-100%）：老版本存的旧默认值一次性换成新默认值
         if (!sp.getBoolean(KEY_BALL_STYLE_V2, false)) {
             sp.edit()
@@ -313,15 +338,37 @@ object Prefs {
         get() = sp.getBoolean(KEY_AI_ENABLED, false)
         set(value) = sp.edit().putBoolean(KEY_AI_ENABLED, value).apply()
 
-    /** 用户自己的 DeepSeek API Key，只存本机，不上传到任何第三方（除 DeepSeek 官方接口） */
+    /** 用户自己的 AI API Key（按当前服务商），只存本机 */
     var aiApiKey: String
-        get() = sp.getString(KEY_AI_API_KEY, "")?.trim() ?: ""
-        set(value) = sp.edit().putString(KEY_AI_API_KEY, value.trim()).apply()
+        get() = sp.getString(
+            if (aiProvider == AI_PROVIDER_ZHIPU) KEY_AI_KEY_ZHIPU else KEY_AI_KEY_DEEPSEEK,
+            ""
+        )?.trim() ?: ""
+        set(value) = sp.edit().putString(
+            if (aiProvider == AI_PROVIDER_ZHIPU) KEY_AI_KEY_ZHIPU else KEY_AI_KEY_DEEPSEEK,
+            value.trim()
+        ).apply()
 
-    /** DeepSeek 模型：deepseek-chat（V3，快）/ deepseek-reasoner（R1，推理强但慢） */
+    /** 当前 AI 服务商：DeepSeek / 智谱 */
+    var aiProvider: String
+        get() = sp.getString(KEY_AI_PROVIDER, AI_PROVIDER_DEEPSEEK) ?: AI_PROVIDER_DEEPSEEK
+        set(value) = sp.edit().putString(KEY_AI_PROVIDER, value).apply()
+
+    /** 模型（按当前服务商读取，默认 deepseek-flash / glm-5.3-flash） */
     var aiModel: String
-        get() = sp.getString(KEY_AI_MODEL, AI_MODEL_CHAT) ?: AI_MODEL_CHAT
-        set(value) = sp.edit().putString(KEY_AI_MODEL, value).apply()
+        get() = if (aiProvider == AI_PROVIDER_ZHIPU) {
+            sp.getString(KEY_AI_MODEL_ZHIPU, AI_MODEL_ZHIPU) ?: AI_MODEL_ZHIPU
+        } else {
+            sp.getString(KEY_AI_MODEL_DEEPSEEK, AI_MODEL_CHAT) ?: AI_MODEL_CHAT
+        }
+        set(value) = sp.edit().putString(
+            if (aiProvider == AI_PROVIDER_ZHIPU) KEY_AI_MODEL_ZHIPU else KEY_AI_MODEL_DEEPSEEK,
+            value
+        ).apply()
+
+    /** 服务商显示名 */
+    val aiProviderLabel: String
+        get() = if (aiProvider == AI_PROVIDER_ZHIPU) "智谱 GLM" else "DeepSeek"
 
     /** AI 兜底是否可用：开关已开且 Key 已填 */
     fun aiReady(): Boolean = aiEnabled && aiApiKey.isNotEmpty()

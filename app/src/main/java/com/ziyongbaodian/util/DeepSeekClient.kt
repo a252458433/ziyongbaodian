@@ -18,8 +18,14 @@ import java.nio.charset.StandardCharsets
  */
 object DeepSeekClient {
 
-    private const val ENDPOINT = "https://api.deepseek.com/chat/completions"
-    private const val MODELS_ENDPOINT = "https://api.deepseek.com/models"
+    /** 服务商对话端点 */
+    private const val DEEPSEEK_CHAT = "https://api.deepseek.com/chat/completions"
+    private const val ZHIPU_CHAT = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+
+    /** 服务商对话端点（按当前服务商） */
+    private fun chatEndpoint(provider: String): String =
+        if (provider == com.ziyongbaodian.data.Prefs.AI_PROVIDER_ZHIPU) ZHIPU_CHAT else DEEPSEEK_CHAT
+
     private const val CONNECT_TIMEOUT = 10_000
     private const val READ_TIMEOUT = 60_000
 
@@ -59,6 +65,7 @@ object DeepSeekClient {
         if (key.isEmpty()) return AiResult(null, "未配置 API Key")
         val q = if (query.length > MAX_QUERY_CHARS) query.take(MAX_QUERY_CHARS) else query
         val userText = if (extraNote.isBlank()) q else "$q\n\n$extraNote"
+        val provider = com.ziyongbaodian.data.Prefs.aiProvider
 
         val body = JSONObject().apply {
             put("model", if (model.isBlank()) "deepseek-chat" else model)
@@ -76,7 +83,7 @@ object DeepSeekClient {
 
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+            conn = (URL(chatEndpoint(provider)).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = CONNECT_TIMEOUT
                 readTimeout = READ_TIMEOUT
@@ -135,17 +142,28 @@ object DeepSeekClient {
     }
 
     /**
-     * 拉取官方可用模型列表（GET /models），返回 模型id 列表 或 错误信息。
-     * 模型会随官方更新而变化（deepseek-chat / deepseek-reasoner / deepseek-flash / …），
-     * 设置页用它动态生成选项，避免硬编码过期。
+     * 拉取当前服务商可用模型列表，返回 模型id 列表 或 错误信息。
+     * DeepSeek：GET /models 动态拉取官方列表；
+     * 智谱：官方无通用 /models 端点，返回内置常用模型（官方文档口径）。
      */
     fun listModels(apiKey: String): Pair<List<String>?, String?> {
         val key = apiKey.trim()
         if (key.isEmpty()) return null to "未配置 API Key"
+        val provider = com.ziyongbaodian.data.Prefs.aiProvider
+        if (provider == com.ziyongbaodian.data.Prefs.AI_PROVIDER_ZHIPU) {
+            // 智谱常用模型（官方文档口径，2026-12）：
+            // glm-5.3-flash 为轻量性价比款；带 -thinking 后缀为深度思考版
+            return listOf(
+                "glm-5.3-flash",
+                "glm-5.3-flash-thinking",
+                "glm-4.6"
+            ) to null
+        }
 
+        val modelsEndpoint = "https://api.deepseek.com/models"
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(MODELS_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            conn = (URL(modelsEndpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT
                 readTimeout = 15_000

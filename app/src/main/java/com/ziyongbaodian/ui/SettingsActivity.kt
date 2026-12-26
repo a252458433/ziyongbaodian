@@ -485,11 +485,11 @@ class SettingsActivity : BaseActivity() {
 
     private fun setupAiRows() {
         binding.swAi.rowTitle.text = "AI 兜底答题"
-        binding.swAi.rowDesc.text = "本地题库没找到时，问 DeepSeek 要参考答案"
+        binding.swAi.rowDesc.text = "本地题库没找到时，问 AI 要参考答案"
         binding.swAi.rowSwitch.isChecked = Prefs.aiEnabled
         binding.swAi.rowSwitch.setOnCheckedChangeListener { _, checked ->
             if (checked && Prefs.aiApiKey.isEmpty()) {
-                toast("请先填写 DeepSeek API Key")
+                toast("请先填写 ${Prefs.aiProviderLabel} API Key")
                 binding.swAi.rowSwitch.isChecked = false
                 showApiKeyDialog()
                 return@setOnCheckedChangeListener
@@ -499,15 +499,45 @@ class SettingsActivity : BaseActivity() {
         }
 
         setupRow(
+            binding.rowAiProvider, "AI 服务商",
+            "DeepSeek 或 智谱 GLM（Key 各自独立保存）", Prefs.aiProviderLabel, true
+        ) { showProviderDialog() }
+
+        setupRow(
             binding.rowAiKey, "API Key",
-            "在 platform.deepseek.com 创建，仅保存在本机",
-            maskedKey(), true
+            providerKeyHint(), maskedKey(), true
         ) { showApiKeyDialog() }
 
         setupRow(
             binding.rowAiModel, "模型",
-            "从 DeepSeek 官方接口拉取可用列表", modelLabel(), true
+            providerModelHint(), modelLabel(), true
         ) { showModelDialogAsync() }
+    }
+
+    private fun providerKeyHint(): String =
+        if (Prefs.aiProvider == Prefs.AI_PROVIDER_ZHIPU) "在 open.bigmodel.cn 创建，仅保存在本机"
+        else "在 platform.deepseek.com 创建，仅保存在本机"
+
+    private fun providerModelHint(): String =
+        if (Prefs.aiProvider == Prefs.AI_PROVIDER_ZHIPU) "智谱常用模型"
+        else "从 DeepSeek 官方接口拉取可用列表"
+
+    /** 服务商切换：Key / 模型各自独立保存，切换后自动刷新显示 */
+    private fun showProviderDialog() {
+        val names = arrayOf("DeepSeek", "智谱 GLM")
+        val values = arrayOf(Prefs.AI_PROVIDER_DEEPSEEK, Prefs.AI_PROVIDER_ZHIPU)
+        val checked = values.indexOf(Prefs.aiProvider).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("AI 服务商")
+            .setSingleChoiceItems(names, checked) { dialog, which ->
+                val changed = Prefs.aiProvider != values[which]
+                Prefs.aiProvider = values[which]
+                if (changed) toast("已切换到 ${Prefs.aiProviderLabel}")
+                refreshSummaries()
+                dialog.dismiss()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     /** Key 展示：只露前 3 位，避免旁人瞥屏看到完整密钥 */
@@ -552,7 +582,7 @@ class SettingsActivity : BaseActivity() {
         val labels = official.toTypedArray()
         val checked = official.indexOf(Prefs.aiModel).coerceAtLeast(0)
         MaterialAlertDialogBuilder(this)
-            .setTitle("选择模型（官方列表）")
+            .setTitle("选择模型（${Prefs.aiProviderLabel}）")
             .setSingleChoiceItems(labels, checked) { dialog, which ->
                 Prefs.aiModel = official[which]
                 binding.rowAiModel.rowValue.text = modelLabel()
@@ -575,8 +605,13 @@ class SettingsActivity : BaseActivity() {
             addView(et)
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("DeepSeek API Key")
-            .setMessage("在 platform.deepseek.com → API Keys 创建后粘贴到这里。Key 只保存在本机。")
+            .setTitle("${Prefs.aiProviderLabel} API Key")
+            .setMessage(
+                if (Prefs.aiProvider == Prefs.AI_PROVIDER_ZHIPU)
+                    "在 open.bigmodel.cn → API Keys 创建后粘贴到这里。Key 只保存在本机。"
+                else
+                    "在 platform.deepseek.com → API Keys 创建后粘贴到这里。Key 只保存在本机。"
+            )
             .setView(wrap)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
@@ -623,6 +658,7 @@ class SettingsActivity : BaseActivity() {
             (Prefs.ballAlpha - Prefs.MIN_BALL_ALPHA).coerceIn(0, Prefs.MAX_BALL_ALPHA - Prefs.MIN_BALL_ALPHA)
         binding.swAi.rowSwitch.isChecked = Prefs.aiEnabled
         binding.swShuffle.rowSwitch.isChecked = Prefs.strictShuffleMode
+        binding.rowAiProvider.rowValue.text = Prefs.aiProviderLabel
         binding.rowAiKey.rowValue.text = maskedKey()
         binding.rowAiModel.rowValue.text = modelLabel()
         refreshSummaries()
