@@ -224,12 +224,18 @@ class SearchEngine {
             }
         }
 
+        // 假命中防护：模糊路径里题干没完整包含、且屏幕上连一个选项都对不上，
+        // 说明只是靠「下列叙述正确的是」这类通用字凑出的覆盖率，根本不是这道题。
+        // 必须判为未命中交给 AI 兜底，否则乱序模式会一直卡在「等待选项」。
+        val stemFull = norm(stripMeta(pick.question.q))
+        if (!clean.contains(stemFull) && (optHits[pick] ?: 0) == 0) return null
+
         // 门槛（按题干覆盖率，替代旧版 lcsLen ≥ 8 的一刀切）：
         // - coverage ≥ 0.62：题干大部分出现在屏幕上，直接认
         // - 0.45 ≤ coverage < 0.62：需要最长片段 ≥ 12 且屏幕上至少见到 1 个选项，
         //   防止纯前缀蹭分
         // - 极短题干（<6 字）容易到处蹭中，必须有选项命中兜底
-        val stemLen = norm(stripMeta(pick.question.q)).length
+        val stemLen = stemFull.length
         if (pick.ratio >= 0.62) {
             if (stemLen < 6 && (optHits[pick] ?: 0) == 0) return null
             return pick
