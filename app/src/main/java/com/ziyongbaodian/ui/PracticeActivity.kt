@@ -81,12 +81,14 @@ class PracticeActivity : BaseActivity() {
 
     private fun load() {
         Thread {
+            // 指定了题库（tid）时只在该题库内抽题；null 表示全部题库
+            val pool = if (tid != null) Db.questionsOf(tid!!) else Bank.questions
             val data = when (mode) {
-                MODE_RANDOM -> Bank.questions.shuffled()
+                MODE_RANDOM -> pool.shuffled()
                 MODE_WRONG -> Db.wrongQuestions()
                 MODE_FAV -> Db.favoriteQuestions()
-                MODE_TYPE -> Bank.questions.filter { it.typeKey() == typeKey }
-                else -> if (tid != null) Db.questionsOf(tid!!) else Bank.questions
+                MODE_TYPE -> pool.filter { it.typeKey() == typeKey }
+                else -> pool
             }
             runOnUiThread {
                 list.clear()
@@ -454,11 +456,12 @@ class PracticeActivity : BaseActivity() {
             context.startActivity(i)
         }
 
-        /** 按题型练习：typeKey 取 Question.TYPE_KEY_SINGLE / MULTI / JUDGE */
-        fun startType(context: Context, typeKey: String) {
+        /** 按题型练习：typeKey 取 Question.TYPE_KEY_SINGLE / MULTI / JUDGE；tid 限定题库（null = 全部） */
+        fun startType(context: Context, typeKey: String, tid: Long? = null) {
             val i = Intent(context, PracticeActivity::class.java)
             i.putExtra(EXTRA_MODE, MODE_TYPE)
             i.putExtra(EXTRA_TYPE, typeKey)
+            if (tid != null) i.putExtra(EXTRA_TID, tid)
             context.startActivity(i)
         }
 

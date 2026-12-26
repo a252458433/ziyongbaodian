@@ -24,6 +24,7 @@ import android.widget.Toast
 import androidx.appcompat.view.ContextThemeWrapper
 import com.ziyongbaodian.R
 import com.ziyongbaodian.data.Bank
+import com.ziyongbaodian.data.MockExamSession
 import com.ziyongbaodian.data.Prefs
 import com.ziyongbaodian.data.Question
 import com.ziyongbaodian.databinding.ViewFloatBallBinding
@@ -460,33 +461,117 @@ class FloatWindow(private val service: AccessibilityService) {
         val answerColor = Prefs.answerColor
         val normalColor = if (dark) Prefs.questionColor else 0xFF111827.toInt()
 
-        // ---- 选项与答案：以屏幕实际显示为准 ----
-        // 有些 App 会打乱选项顺序，题库里的「B」到屏幕上可能已经是「C」。
-        // 这里从屏幕文字里解析出真实选项，用答案内容反查屏幕上的字母。
-        val answerTexts = q.answerIndexes.mapNotNull { q.options.getOrNull(it) }
-        val answerNorms = answerTexts.map { ScreenOptions.norm(it) }
-        val bankNorms = q.options.map { ScreenOptions.norm(it) }
-        val screen = ScreenOptions.parse(currentQuery).filter { it.text.isNotBlank() }
-        val screenHits = screen.count { bankNorms.contains(ScreenOptions.norm(it.text)) }
-        val screenAnswers =
-            if (screen.size >= 2 && screenHits >= 2) {
-                screen.filter { answerNorms.contains(ScreenOptions.norm(it.text)) }
-            } else {
-                emptyList()
-            }
-        val useScreen = answerNorms.isNotEmpty() &&
-            screenAnswers.size == answerNorms.size &&
-            screenHits >= 2
+        // ---- 模拟考试试卷直连：选项按试卷屏幕顺序渲染，答案字母与考试界面完全一致 ----
+        // 试卷、打乱后的屏幕顺序都已知（MockExamSession），不依赖屏幕上框到多少选项
+        val examOrder = MockExamSession.orderFor(q.id)
+        val useScreen: Boolean
+        val options: List<Pair<Char, String>>
+        val answerLabels: String
+        val answerContent: String
+        val answerSet: Set<Char>
+        var inExamPaper = false
+        // 乱序模式未满足（题干/选项没识别全）时置 true，浮窗改出「等待选项」状态
+        var strictBlock = false
+        var missingOpts: List<String> = emptyList()
 
-        val options: List<Pair<Char, String>> =
-            if (useScreen) screen.map { it.label to it.text }
-            else q.options.mapIndexed { i, t -> q.optionLabel(i)[0] to t }
-        val answerLabels: String =
-            if (useScreen) screenAnswers.joinToString("") { it.label.toString() }
-            else q.answerLabel()
-        val answerContent: String =
-            if (useScreen) screenAnswers.joinToString("；") { it.text }
-            else q.answerContent()
+        if (examOrder != null) {
+            inExamPaper = true
+            options = examOrder.mapIndexed { i, orig -> ('A' + i) to q.options[orig] }
+            val ansDisp = examOrder.withIndex()
+                .filter { q.answerIndexes.contains(it.value) }
+                .map { it.index }
+            answerLabels = ansDisp.joinToString("") { ('A' + it).toString() }
+            answerContent = ansDisp
+                .mapNotNull { q.options.getOrNull(examOrder[it]) }
+                .joinToString("；")
+            answerSet = ansDisp.map { ('A' + it) }.toSet()
+            useScreen = true
+        } else {
+            // ---- 选项与答案：以屏幕实际显示为准 ----
+            // 有些 App 会打乱选项顺序，题库里的「B」到屏幕上可能已经是「C」。
+            // 这里从屏幕文字里解析出真实选项，用答案内容反查屏幕上的字母。
+            val answerTexts = q.answerIndexes.mapNotNull { q.options.getOrNull(it) }
+            val answerNorms = answerTexts.map { ScreenOptions.norm(it) }
+            val bankNorms = q.options.map { ScreenOptions.norm(it) }
+            val screen = ScreenOptions.parse(currentQuery).filter { it.text.isNotBlank() }
+            // 选项匹配：先精确，再前缀容错——选项在框边被截断时，
+            // 屏幕文字是题库选项的前缀（两边都 ≥8 字才认，避免短选项误配）
+            fun optMatched(sn: String, norms: List<String>): Boolean {
+                if (sn.isBlank()) return false
+                if (norms.contains(sn)) return true
+                return norms.any { (sn.length >= 8 && it.startsWith(sn)) || (it.length >= 8 && sn.startsWith(it)) }
+            }
+            val screenHits = screen.count { optMatched(ScreenOptions.norm(it.text), bankNorms) }
+            val screenAnswers = screen.filter { optMatched(ScreenOptions.norm(it.text), answerNorms) }
+            android.util.Log.d(
+                "ScreenSearch",
+                "render: q=${q.id} opts=${q.options.size} screen=${screen.size} hits=$screenHits " +
+                    "ans=${screenAnswers.size}/${answerNorms.size} texts=" +
+                    screen.joinToString("|") { "${it.label}:${ScreenOptions.norm(it.text)}" } +
+                    " bank=[" + bankNorms.joinToString("|") + "]"
+            )
+            // 只要答案内容在屏幕上被完整找到就按屏幕字母换算（题目匹配已由引擎确认，
+            // 内容精确命中屏幕选项即为该选项的真实字母）。
+            // 不再要求「认出 ≥2 个选项」——打乱选项 / 只框到部分选项时同样生效。
+            useScreen = answerNorms.isNotEmpty() &&
+                screenAnswers.size == answerNorms.size
+
+            options =
+                if (useScreen) screen.map { it.label to it.text }
+                else q.options.mapIndexed { i, t -> q.optionLabel(i)[0] to t }
+            answerLabels =
+                if (useScreen) screenAnswers.joinToString("") { it.label.toString() }
+                else q.answerLabel()
+            answerContent =
+                if (useScreen) screenAnswers.joinToString("；") { it.text }
+                else q.answerContent()
+            answerSet = if (useScreen) screenAnswers.map { it.label }.toSet()
+            else q.answerIndexes.map { q.optionLabel(it)[0] }.toSet()
+
+            // 乱序模式：题干已由引擎命中，但要求「全部选项都识别到」才出答案
+            if (Prefs.strictShuffleMode && !(useScreen && screenHits == q.options.size)) {
+                strictBlock = true
+                val matchedNs = screen.map { ScreenOptions.norm(it.text) }
+                missingOpts = q.options.filter { t ->
+                    val n = ScreenOptions.norm(t)
+                    n.isNotEmpty() && matchedNs.none { m ->
+                        m == n || (m.length >= 8 && n.startsWith(m)) || (n.length >= 8 && m.startsWith(n))
+                    }
+                }
+            }
+
+            if (!useScreen && screenHits > 0) {
+                // 屏幕上见过题库选项但没认全：记录到日志，便于排查换算失败的场景
+                android.util.Log.d(
+                    "FloatWindow",
+                    "remap skipped: screen=${screen.size} hits=$screenHits answers=${screenAnswers.size}/${answerNorms.size}"
+                )
+            }
+        }
+
+        // ---- 乱序模式等待选项状态：不出答案，提示补全 ----
+        if (strictBlock) {
+            b.tvAnswerLabel.text = "答案"
+            b.tvAnswerLabel.setTextColor(if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
+            b.tvAnswer.setTextColor(idleColor())
+            b.tvAnswer.text = "等待选项"
+            val missText = missingOpts.take(2)
+                .joinToString("；") { it.take(14) + if (it.length > 14) "…" else "" }
+            b.tvContent.setTextColor(normalColor)
+            b.tvContent.textSize = Prefs.textSize.toFloat()
+            b.tvContent.text = buildString {
+                append(q.q.trim()).append("\n")
+                append("\n· 乱序模式：识别到题干与全部选项才出答案，保证字母不标错\n")
+                if (missingOpts.isEmpty()) {
+                    append("\n· 选项还没识别到，请调整识别范围或滚动屏幕")
+                } else {
+                    append("\n· 还差 ").append(missingOpts.size).append(" 个选项：").append(missText)
+                    append("\n\n· 请滚动屏幕让选项进入识别范围，或调整框选范围")
+                }
+            }
+            b.scroll.scrollTo(0, 0)
+            return
+        }
 
         // ---- 顶部答案区 ----
         b.tvAnswerLabel.text = "答案"
@@ -499,8 +584,6 @@ class FloatWindow(private val service: AccessibilityService) {
         val sb = StringBuilder()
         sb.append(q.q.trim()).append("\n")
         val spans = ArrayList<Pair<Int, Int>>()
-        val answerSet = if (useScreen) screenAnswers.map { it.label }.toSet()
-        else q.answerIndexes.map { q.optionLabel(it)[0] }.toSet()
         for ((label, text) in options) {
             sb.append("\n")
             val start = sb.length
@@ -508,8 +591,11 @@ class FloatWindow(private val service: AccessibilityService) {
             if (answerSet.contains(label)) spans.add(start to sb.length)
         }
         if (q.answerIndexes.isEmpty()) sb.append("\n\n答案：").append(q.ans)
-        if (useScreen && answerLabels != q.answerLabel()) {
+        if (useScreen && !inExamPaper && answerLabels != q.answerLabel()) {
             sb.append("\n\n· 该应用打乱了选项顺序，已按屏幕上的顺序标出正确答案")
+        }
+        if (!useScreen && answerContent.isNotBlank()) {
+            sb.append("\n\n· 屏幕上未框全选项（或顺序与题库不同），答案字母为题库顺序；请按答案内容对照屏幕选项")
         }
 
         val sp = SpannableString(sb.toString())
@@ -597,7 +683,24 @@ class FloatWindow(private val service: AccessibilityService) {
         b.header.setOnTouchListener(
             DragTouch(p, b.root, savePos = true, onTap = null, onLong = null)
         )
-        b.resize.setOnTouchListener(ResizeTouch(p, b.root, minW(), minH()))
+        // 右下角缩放：拖动改尺寸；长按 = 乱序模式开关（识别到题干与全部选项才出答案）
+        b.resize.setOnTouchListener(
+            ResizeTouch(p, b.root, minW(), minH(), onLongPress = { toggleShuffleMode() })
+        )
+    }
+
+    /** 乱序模式开关：开启后浮窗必须识别到题干与全部选项才出答案，保证字母与屏幕一一对应 */
+    private fun toggleShuffleMode() {
+        val next = !Prefs.strictShuffleMode
+        Prefs.strictShuffleMode = next
+        Toast.makeText(
+            service,
+            if (next) "乱序模式已开启：识别到题干与全部选项才出答案"
+            else "乱序模式已关闭：未框全时按题库字母 + 内容显示",
+            Toast.LENGTH_SHORT
+        ).show()
+        // 当前正显示题库命中的题，立刻按新模式重渲染
+        currentQuestion?.let { renderQuestion(it) }
     }
 
     /** 长按「框」切换按钮显隐，长按后仍能点「框」恢复 */
@@ -736,19 +839,44 @@ class FloatWindow(private val service: AccessibilityService) {
         private val minW: Int,
         private val minH: Int,
         private val saveSize: Boolean = true,
-        private val onMove: (() -> Unit)? = null
+        private val onMove: (() -> Unit)? = null,
+        private val onLongPress: (() -> Unit)? = null
     ) : View.OnTouchListener {
         // 按下时手指距窗口右下角的距离，缩放过程中保持不变
         private var rightGap = 0f
         private var bottomGap = 0f
+        // 长按：按住不动超过 500ms 触发一次；期间移动超 12px 或抬手即取消
+        private var longPending = false
+        private var longFired = false
+        private var downX = 0f
+        private var downY = 0f
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     rightGap = p.width - (e.rawX - p.x)
                     bottomGap = p.height - (e.rawY - p.y)
+                    downX = e.rawX
+                    downY = e.rawY
+                    longFired = false
+                    if (onLongPress != null) {
+                        longPending = true
+                        v.postDelayed({
+                            if (longPending) {
+                                longPending = false
+                                longFired = true
+                                onLongPress?.invoke()
+                            }
+                        }, 500)
+                    }
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (longPending &&
+                        (abs(e.rawX - downX) > 12 || abs(e.rawY - downY) > 12)
+                    ) {
+                        longPending = false
+                    }
+                    if (longFired) return true
                     // 用「手指位置 + 固定余量」算尺寸，窗口右下角始终跟手，
                     // 避免缩小过程中手指跑到窗口外导致手势被系统取消
                     p.width = ((e.rawX - p.x) + rightGap).toInt()
@@ -758,7 +886,9 @@ class FloatWindow(private val service: AccessibilityService) {
                     runCatching { wm.updateViewLayout(root, p) }
                     onMove?.invoke()
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    longPending = false
+                    if (longFired) return true
                     if (saveSize) {
                         Prefs.floatW = p.width
                         Prefs.floatH = p.height

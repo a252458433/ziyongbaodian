@@ -212,7 +212,7 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- 练习模式：3×2 分镜格。顺序：顺序 / 题型 / 题库 / 随机 / 错题 / 收藏 -->
+        <!-- 练习模式：3×2 分镜格。顺序：模拟考试 / 题型 / 题库 / 随机 / 错题 / 收藏 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -221,7 +221,7 @@
             android:orientation="horizontal">
 
             <LinearLayout
-                android:id="@+id/mode_order"
+                android:id="@+id/mode_exam"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -242,7 +242,7 @@
                         android:layout_width="22dp"
                         android:layout_height="22dp"
                         android:layout_gravity="center"
-                        android:src="@drawable/ic_practice"
+                        android:src="@drawable/ic_copy"
                         app:tint="?attr/colorPrimary" />
                 </FrameLayout>
 
@@ -250,7 +250,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:text="顺序练习"
+                    android:text="模拟考试"
                     android:textColor="@color/text"
                     android:textSize="13.5sp"
                     android:textStyle="bold" />
@@ -259,7 +259,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="从头刷到尾"
+                    android:text="100 题仿真卷"
                     android:textColor="@color/text_hint"
                     android:textSize="10.5sp" />
             </LinearLayout>

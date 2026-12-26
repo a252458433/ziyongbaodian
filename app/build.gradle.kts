@@ -1,11 +1,11 @@
-import java.util.Properties
+﻿import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
-// 发布签名：把 keystore.properties 放在工程根目录即可（已随工程附带）
+// 鍙戝竷绛惧悕锛氭妸 keystore.properties 鏀惧湪宸ョ▼鏍圭洰褰曞嵆鍙紙宸查殢宸ョ▼闄勫甫锛?
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -19,8 +19,8 @@ android {
         applicationId = "com.ziyongbaodian"
         minSdk = 23
         targetSdk = 34
-        versionCode = 37
-        versionName = "1.8.9"
+        versionCode = 55
+        versionName = "1.9.0"
         vectorDrawables.useSupportLibrary = true
     }
 

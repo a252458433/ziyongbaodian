@@ -41,22 +41,22 @@ class PracticeFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        binding.modeOrder.setOnClickListener {
-            PracticeActivity.start(requireContext(), PracticeActivity.MODE_ORDER, null)
-        }
-        binding.modeRandom.setOnClickListener {
-            PracticeActivity.start(requireContext(), PracticeActivity.MODE_RANDOM, null)
-        }
+        binding.modeExam.setOnClickListener { MockExamActivity.start(requireContext()) }
         binding.modeWrong.setOnClickListener {
             PracticeActivity.start(requireContext(), PracticeActivity.MODE_WRONG, null)
         }
         binding.modeFav.setOnClickListener {
             PracticeActivity.start(requireContext(), PracticeActivity.MODE_FAV, null)
         }
-        // 题型练习：弹窗选择单选/多选/判断
-        binding.modeType.setOnClickListener { showTypeDialog() }
+        // 题型练习 / 随机自测：多题库时先选范围（全部 / 指定题库），单库直接开
+        binding.modeType.setOnClickListener { chooseBankThen { tid -> showTypeDialog(tid) } }
         // 题库练习：弹窗选择题库
         binding.modeBank.setOnClickListener { showBankDialog() }
+        binding.modeRandom.setOnClickListener {
+            chooseBankThen { tid ->
+                PracticeActivity.start(requireContext(), PracticeActivity.MODE_RANDOM, tid)
+            }
+        }
         // 手动搜题；长按 = 无障碍接口入口（开启指引）
         binding.searchBox.setOnClickListener { openSearch() }
         binding.searchBox.setOnLongClickListener {
@@ -81,9 +81,25 @@ class PracticeFragment : Fragment() {
         _binding = null
     }
 
+    /** 多题库时先选范围：全部 / 指定题库；单库直接放行 */
+    private fun chooseBankThen(cb: (Long?) -> Unit) {
+        val tikus = Bank.tikus
+        if (tikus.size <= 1) {
+            cb(null)
+            return
+        }
+        showPickDialog(
+            "选择题库范围",
+            listOf("全部题库") + tikus.map { it.name },
+            listOf("全部 ${Bank.questions.size} 道") + tikus.map { "${it.count} 道" },
+            List(tikus.size + 1) { R.drawable.ic_bank },
+            R.drawable.bg_icon_blue, R.color.t_manga
+        ) { i -> cb(if (i == 0) null else tikus[i - 1].id) }
+    }
+
     /** 题型练习：三个题型带数量，选完直接开练 */
-    private fun showTypeDialog() {
-        val qs = Bank.questions
+    private fun showTypeDialog(tid: Long?) {
+        val qs = if (tid == null) Bank.questions else Bank.questions.filter { it.tid == tid }
         val names = listOf("单选题", "多选题", "判断题")
         val keys = listOf(
             Question.TYPE_KEY_SINGLE,
@@ -99,7 +115,7 @@ class PracticeFragment : Fragment() {
         showPickDialog(
             "题型练习", names, counts, icons,
             R.drawable.bg_icon_green, R.color.ok
-        ) { i -> startType(keys[i]) }
+        ) { i -> startType(tid, keys[i]) }
     }
 
     /** 题库练习：列出全部题库，选完按顺序开练 */
@@ -181,15 +197,16 @@ class PracticeFragment : Fragment() {
         dlg.show()
     }
 
-    private fun startType(key: String) {
-        val n = Bank.questions.count { it.typeKey() == key }
+    private fun startType(tid: Long?, key: String) {
+        val pool = if (tid == null) Bank.questions else Bank.questions.filter { it.tid == tid }
+        val n = pool.count { it.typeKey() == key }
         if (n == 0) {
             android.widget.Toast.makeText(
                 requireContext(), "这个题型还没有题目", android.widget.Toast.LENGTH_SHORT
             ).show()
             return
         }
-        PracticeActivity.startType(requireContext(), key)
+        PracticeActivity.startType(requireContext(), key, tid)
     }
 
     private fun render() {

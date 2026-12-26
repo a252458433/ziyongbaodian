@@ -149,6 +149,9 @@
             android:name=".ui.PracticeActivity"
             android:screenOrientation="portrait" android:exported="false" />
         <activity
+            android:name=".ui.MockExamActivity"
+            android:screenOrientation="portrait" android:exported="false" />
+        <activity
             android:name=".ui.QuestionListActivity"
             android:screenOrientation="portrait" android:exported="false" />
         <activity

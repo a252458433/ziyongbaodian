@@ -21,7 +21,8 @@ object ScreenOptions {
 
     fun parse(raw: String): List<Opt> {
         if (raw.isBlank()) return emptyList()
-        val marks = MARKER.findAll(raw).toList()
+        val merged = mergeLetterLines(raw)
+        val marks = MARKER.findAll(merged).toList()
         if (marks.isEmpty()) return emptyList()
         val out = ArrayList<Opt>()
         var expect = 0
@@ -30,7 +31,9 @@ object ScreenOptions {
             val label = m.groupValues[1][0]
             if (label != LABELS[expect]) continue
             val nextLabel = if (expect + 1 < LABELS.length) LABELS[expect + 1] else null
-            var end = raw.length
+            // 先按下一个字母标记截断；找不到时（当前已是最后一个实际选项）
+            // 截到本行末尾，避免吞掉选项后面的无关行（题库编号/页脚等）
+            var end = -1
             if (nextLabel != null) {
                 for (m2 in marks) {
                     if (m2.range.first <= m.range.first) continue
@@ -40,11 +43,45 @@ object ScreenOptions {
                     }
                 }
             }
-            val text = LEAD.replace(raw.substring(m.range.last + 1, end), "").trim()
+            if (end < 0) {
+                val nl = merged.indexOf('\n', m.range.last + 1)
+                end = if (nl >= 0) nl else merged.length
+            }
+            val text = LEAD.replace(merged.substring(m.range.last + 1, end), "").trim()
             out.add(Opt(label, text))
             expect++
         }
         return out
+    }
+
+    /**
+     * 有些 App（包括本应用的试卷页）把选项的「字母」和「内容」放在两个独立节点里，
+     * 读出来是两行：「A」「肱骨头大，关节盂浅」。先把单字母行与紧随其后的内容行
+     * 拼成一行再解析，否则这些 App 的屏幕选项配不上对，答案换算会失效退回题库字母。
+     */
+    private fun mergeLetterLines(raw: String): String {
+        val out = StringBuilder(raw.length)
+        var pending: Char? = null
+        for (line in raw.split('\n')) {
+            val t = line.trim()
+            if (t.isEmpty()) continue
+            val letterOnly = t.length <= 2 && t[0] in 'A'..'H' &&
+                (t.length == 1 || "．.、,，:：)）]".contains(t[1]))
+            if (letterOnly) {
+                // 连续两个字母行：前一个字母按原样落盘（没有内容就维持旧行为）
+                if (pending != null) out.append(pending).append('\n')
+                pending = t[0]
+                continue
+            }
+            if (pending != null) {
+                out.append(pending).append('　').append(t).append('\n')
+                pending = null
+            } else {
+                out.append(t).append('\n')
+            }
+        }
+        if (pending != null) out.append(pending).append('\n')
+        return out.toString()
     }
 
     /** 比较用的归一化：去掉空白与常见标点，忽略大小写 */

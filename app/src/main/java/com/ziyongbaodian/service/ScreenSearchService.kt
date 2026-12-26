@@ -12,7 +12,9 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.ziyongbaodian.data.Bank
 import com.ziyongbaodian.data.Db
+import com.ziyongbaodian.data.MockExamSession
 import com.ziyongbaodian.data.Prefs
+import com.ziyongbaodian.data.SearchHit
 import java.util.concurrent.Executors
 
 /**
@@ -139,9 +141,8 @@ class ScreenSearchService : AccessibilityService() {
         val sb = StringBuilder()
         collect(root, range, sb, 0, intArrayOf(0))
         val raw = sb.toString().trim()
-        val query = if (raw.length > 1200) raw.substring(0, 1200) else raw
+        var query = if (raw.length > 1200) raw.substring(0, 1200) else raw
         if (query == lastQuery) return
-        lastQuery = query
 
         if (raw.length < 8) {
             // 识别范围内文字太少：不自动抓全屏（流式页面会抓到多题干扰），
@@ -154,12 +155,67 @@ class ScreenSearchService : AccessibilityService() {
             "ScreenSearch",
             "detectOnce: chars=${raw.length} range=${range != null}"
         )
+        // 诊断日志：识别原文（截断 500 字），用于排查错配
+        run {
+            val sb = StringBuilder()
+            var n = 0
+            for (line in query.split('\n')) {
+                if (n > 500) break
+                sb.append('⏎').append(line)
+                n += line.length
+            }
+            android.util.Log.d("ScreenSearch", "query=${sb}")
+        }
+
+        // 第一轮：模拟考试试卷直连优先（识别到题干即锁定题目，不依赖框全选项），
+        // 否则走常规题库检索
+        val hit1 = try {
+            bestOf(query)
+        } catch (t: Throwable) {
+            android.util.Log.d("ScreenSearch", "bestOf threw: $t")
+            null
+        }
+        android.util.Log.d(
+            "ScreenSearch",
+            "hit1=${hit1?.question?.id ?: -1} bankReady=${Bank.ready} bankSize=${Bank.questions.size} examActive=${MockExamSession.active}"
+        )
+
+        // 第二轮：题干命中但选项没读全（被识别范围框住）→
+        // 临时把范围下边界放开到整屏「向下补采」选项，再匹配一次。
+        // 选项只是被框挡住、还在屏幕上时即可补全；真滚出视口的由浮窗内容显示兜底。
+        var finalQuery = query
+        var hit = hit1
+        if (hit1 != null && range != null &&
+            Bank.engine.missingOptions(hit1.question, query) > 0
+        ) {
+            val wide = Rect(range.left, range.top, range.right, 1000000)
+            val sb2 = StringBuilder()
+            chooseId = -1
+            nextSkip = false
+            alwaysSkip = false
+            collect(root, wide, sb2, 0, intArrayOf(0))
+            val raw2 = sb2.toString().trim()
+            val query2 = if (raw2.length > 1200) raw2.substring(0, 1200) else raw2
+            if (query2.length > query.length) {
+                val hit2 = try {
+                    bestOf(query2)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (hit2 != null && hit2.question.id == hit1.question.id) {
+                    finalQuery = query2
+                    hit = hit2
+                }
+            }
+        }
+
+        lastQuery = finalQuery
 
         // 题型提示：识别文本里有题型标记时，显式告知模型（多选必须给全部选项字母）
         val typeHint = when {
-            Regex("X型题|多选题|多项选择题|不定项").containsMatchIn(query) ->
+            Regex("X型题|多选题|多项选择题|不定项").containsMatchIn(finalQuery) ->
                 "注意：本题为多选题，可能有多个正确答案，必须输出所有正确选项的字母连写。"
-            Regex("判断题|对\\s*[/、]?\\s*错").containsMatchIn(query) ->
+            Regex("判断题|对\\s*[/、]?\\s*错").containsMatchIn(finalQuery) ->
                 "注意：本题为判断题，输出 正确 或 错误。"
             else -> ""
         }
@@ -167,26 +223,30 @@ class ScreenSearchService : AccessibilityService() {
         float?.setStatus("识别中…")
         busy = true
         executor.execute {
-            val hit = try {
-                Bank.best(query)
-            } catch (t: Throwable) {
-                null
-            }
+            val result = hit
             handler.post {
                 busy = false
                 val f = float ?: return@post
-                if (hit == null) {
-                    f.showNoMatch(query, typeHint)
+                if (result == null) {
+                    f.showNoMatch(finalQuery, typeHint)
                 } else {
-                    if (hit.question.id != lastQid) {
-                        lastQid = hit.question.id
-                        Db.addHistory(query, hit.question.id)
+                    if (result.question.id != lastQid) {
+                        lastQid = result.question.id
+                        Db.addHistory(finalQuery, result.question.id)
                     }
-                    f.showQuestion(hit.question, query)
+                    f.showQuestion(result.question, finalQuery)
                 }
             }
         }
     }
+
+    /** 检索优先级：模拟考试进行中先和内存试卷直连（题干命中即锁定），否则常规题库检索 */
+    private fun bestOf(query: String): SearchHit? =
+        if (MockExamSession.active) {
+            Bank.engine.bestFromPool(query, MockExamSession.paper) ?: Bank.best(query)
+        } else {
+            Bank.best(query)
+        }
 
     private fun collect(
         node: AccessibilityNodeInfo?,

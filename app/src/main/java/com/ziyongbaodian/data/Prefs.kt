@@ -52,6 +52,9 @@ object Prefs {
     const val KEY_BALL_COLOR_V2 = "ball_color_v2"
     const val KEY_SHUFFLE_OPTIONS = "shuffle_options"
 
+    /** 乱序模式：识别到题干与全部选项才出答案（应对选项被打乱的答题 App） */
+    const val KEY_STRICT_SHUFFLE = "strict_shuffle"
+
     /** 恢复默认设置的时间戳，服务收到后把浮窗按默认位置重建 */
     const val KEY_RESET_TS = "reset_ts"
 
@@ -297,6 +300,11 @@ object Prefs {
     var shuffleOptions: Boolean
         get() = sp.getBoolean(KEY_SHUFFLE_OPTIONS, true)
         set(value) = sp.edit().putBoolean(KEY_SHUFFLE_OPTIONS, value).apply()
+
+    /** 乱序模式：识别到题干与全部选项才出答案，保证字母与屏幕一一对应（默认开启） */
+    var strictShuffleMode: Boolean
+        get() = sp.getBoolean(KEY_STRICT_SHUFFLE, true)
+        set(value) = sp.edit().putBoolean(KEY_STRICT_SHUFFLE, value).apply()
 
     // ---------------- DeepSeek AI 兜底 ----------------
 
