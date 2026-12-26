@@ -554,7 +554,27 @@ class FloatWindow(private val service: AccessibilityService) {
         val answerTexts = q.answerIndexes.mapNotNull { q.options.getOrNull(it) }
         val answerNorms = answerTexts.map { ScreenOptions.canon(it) }
         val bankNorms = q.options.map { ScreenOptions.canon(it) }
-        val screen = ScreenOptions.parse(currentQuery).filter { it.text.isNotBlank() }
+
+        // 判断题专用：与单选题同框时，识别文本里必有 A/B/C 字母标记，
+        // 通用解析会拿单选的选项顶掉「对/错」行，导致严格模式永远等待。
+        // 判断题的选项固定为 正确/错误（canon 同义），直接在识别文本里找
+        // 独立成行的对/错，绕过通用解析。
+        val isJudgeQ = q.options.size == 2 &&
+            bankNorms.toSet() == setOf("正确", "错误")
+        val screen: List<ScreenOptions.Opt> = if (isJudgeQ) {
+            val judgeOpts = ArrayList<ScreenOptions.Opt>()
+            for (line in (currentQuery ?: "").split('\n')) {
+                val t = line.trim()
+                val canon = ScreenOptions.canon(t)
+                when (canon) {
+                    "正确" -> if (judgeOpts.none { it.label == 'A' }) judgeOpts.add(ScreenOptions.Opt('A', t))
+                    "错误" -> if (judgeOpts.none { it.label == 'B' }) judgeOpts.add(ScreenOptions.Opt('B', t))
+                }
+            }
+            if (judgeOpts.size == 2) judgeOpts else emptyList()
+        } else {
+            ScreenOptions.parse(currentQuery).filter { it.text.isNotBlank() }
+        }
         // 选项匹配：先精确，再前缀容错——选项在框边被截断时，
         // 屏幕文字是题库选项的前缀（两边都 ≥8 字才认，避免短选项误配）
         fun optMatched(sn: String, norms: List<String>): Boolean {
