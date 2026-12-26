@@ -71,6 +71,9 @@ class FloatWindow(private val service: AccessibilityService) {
     /** 当前 query 的 AI 尝试次数（临时性失败自动重试 1 次） */
     private var aiAttempts = 0
 
+    /** 在途 AI 请求的稳定键：同一道题（键相同）在途时不重复排队 */
+    private var aiInFlightKey: String? = null
+
     /** AI 答案短期缓存：key=归一化 query，value=(答案, 时间戳)。避免滚动回看同一题重复烧 token */
     private data class AiCacheEntry(val answer: String, val at: Long)
     private val aiCache = object : LinkedHashMap<String, AiCacheEntry>(32, 0.75f, true) {
@@ -104,9 +107,17 @@ class FloatWindow(private val service: AccessibilityService) {
         return stemLen >= 10
     }
 
-    private fun aiCacheKey(query: String): String = Bank.engine.normQueryNoOpts(query).take(120)
+    private fun aiCacheKey(query: String): String = aiKey(query)
 
-    /** 查缓存：命中且未过期返回答案文本 */
+    /**
+     * AI 请求/缓存的稳定键：剔除选项行 + 去掉数字。
+     * 考试页的「计时 00:12:18」每秒都在变，不去数字的话同一道题每秒
+     * 都会被当成新题，请求队列被塞满、缓存永远命不中。
+     */
+    private fun aiKey(query: String): String =
+        Bank.engine.normQueryNoOpts(query).filter { !it.isDigit() }.take(120)
+
+    /** 查缓存：命中且未过期返回答案文本（按稳定键） */
     private fun aiCacheGet(query: String): String? {
         synchronized(aiCache) {
             val e = aiCache[aiCacheKey(query)] ?: return null
@@ -377,18 +388,30 @@ class FloatWindow(private val service: AccessibilityService) {
         val b = card ?: return
         // 无题界面（设置页/首页等）不触发 AI，省 token
         if (!looksLikeQuestion(query)) return
+        val key = aiKey(query)
         // 10 分钟内问过的题直接用缓存答案，不重复提交
         if (!isRetry) {
             val cached = aiCacheGet(query)
             if (cached != null) {
-                showAiAnswer(query, cached, dark = Prefs.floatDark)
+                showAiAnswer(currentQuery, cached, dark = Prefs.floatDark, cached = true)
                 return
             }
+        }
+        // 同一道题（稳定键相同）已在请求中：不再排队，保持「思考中」状态。
+        // 考试页的计时器每秒都变，没有这道防线的话每秒都会排一个新请求。
+        if (!isRetry && aiInFlightKey == key) {
+            val dark2 = Prefs.floatDark
+            b.tvAnswerLabel.text = "AI 解答"
+            b.tvAnswerLabel.setTextColor(if (dark2) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
+            b.tvAnswer.setTextColor(idleColor())
+            b.tvAnswer.text = "${Prefs.aiProviderLabel} 思考中…"
+            return
         }
         val token = ++aiSeq
         val apiKey = Prefs.aiApiKey
         val model = Prefs.aiModel
         val dark = Prefs.floatDark
+        aiInFlightKey = key
 
         aiAttempts = if (isRetry) aiAttempts + 1 else 1
         aiPending = true
@@ -403,26 +426,29 @@ class FloatWindow(private val service: AccessibilityService) {
             val result = DeepSeekClient.ask(apiKey, model, query, currentTypeHint)
             mainHandler.post {
                 aiPending = false
+                if (aiInFlightKey == key) aiInFlightKey = null
                 val cb = card ?: return@post
-                // 已被新题 / 新一轮 AI 请求覆盖，或卡片已收起 → 丢弃
-                if (token != aiSeq || currentQuestion != null || currentQuery != query) return@post
+                // 已被新题覆盖或卡片已收起 → 丢弃；但计时器导致的文本微变
+                // （稳定键相同）不算新题，答案照常显示
+                if (token != aiSeq || currentQuestion != null) return@post
+                if (currentQuery != null && aiKey(currentQuery) != key) return@post
                 if (result.error == null && !result.answer.isNullOrBlank()) {
                     aiCachePut(query, result.answer.trim())
-                    showAiAnswer(query, result.answer.trim(), dark)
+                    showAiAnswer(currentQuery ?: query, result.answer.trim(), dark)
                 } else {
                     cb.tvAnswer.setTextColor(idleColor())
                     cb.tvAnswer.text = "AI 未答出"
                     val reason = result.error ?: "未知错误"
                     val preview = if (query.length > 70) query.take(70) + "…" else query
                     cb.tvContent.text =
-                        "已识别：\n$preview\n\nDeepSeek 调用失败：$reason\n\n· 请在 设置 → AI 兜底 检查网络与 API Key\n· Key 余额不足或模型名有误也会导致失败"
+                        "已识别：\n$preview\n\n${Prefs.aiProviderLabel} 调用失败：$reason\n\n· 请在 设置 → AI 兜底 检查网络与 API Key\n· Key 余额不足或模型名有误也会导致失败"
                     // 临时性错误（网络 / 5xx）30 秒后自动重试 1 次；40x 类不重试
                     val transient = !reason.contains("HTTP 4") && aiAttempts < 2
                     if (transient) {
                         android.util.Log.w("FloatWindow", "AI retry in 30s: $reason")
                         mainHandler.postDelayed({
                             val c2 = card ?: return@postDelayed
-                            if (currentQuestion == null && currentQuery == query && Prefs.aiReady()) {
+                            if (currentQuestion == null && aiKey(currentQuery ?: "") == key && Prefs.aiReady()) {
                                 maybeAskAi(query, isRetry = true)
                             }
                         }, 30_000)

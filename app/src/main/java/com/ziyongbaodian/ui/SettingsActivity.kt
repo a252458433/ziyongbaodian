@@ -532,8 +532,11 @@ class SettingsActivity : BaseActivity() {
             .setSingleChoiceItems(names, checked) { dialog, which ->
                 val changed = Prefs.aiProvider != values[which]
                 Prefs.aiProvider = values[which]
-                if (changed) toast("已切换到 ${Prefs.aiProviderLabel}")
-                refreshSummaries()
+                // 立即刷新服务商/API Key/模型三行显示，避免界面停留在旧值
+                binding.rowAiProvider.rowValue.text = Prefs.aiProviderLabel
+                binding.rowAiKey.rowValue.text = maskedKey()
+                binding.rowAiModel.rowValue.text = modelLabel()
+                if (changed) toast("已切换到 ${Prefs.aiProviderLabel}（Key 与模型已跟随切换）")
                 dialog.dismiss()
             }
             .setNegativeButton("取消", null)
