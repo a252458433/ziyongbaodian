@@ -338,7 +338,7 @@ class FloatWindow(private val service: AccessibilityService) {
         b.tvAnswerLabel.setTextColor(if (dark) 0x8FFFFFFF.toInt() else 0xFF8A94A6.toInt())
         b.tvAnswer.setTextColor(idleColor())
         b.tvAnswer.text =
-            if (isRetry) "DeepSeek 重试中（第 $aiAttempts 次）…" else "DeepSeek 思考中…"
+            if (isRetry) "${Prefs.aiProviderLabel} 重试中（第 $aiAttempts 次）…" else "${Prefs.aiProviderLabel} 思考中…"
 
         aiExecutor.execute {
             val result = DeepSeekClient.ask(apiKey, model, query, currentTypeHint)
@@ -371,7 +371,7 @@ class FloatWindow(private val service: AccessibilityService) {
                     sb.append(qPreview)
                     val qEnd = sb.length
                     sb.append("\n\n")
-                    sb.append("DeepSeek 解答 · 仅供参考：\n")
+                    sb.append("${Prefs.aiProviderLabel} 解答 · 仅供参考：\n")
                     val h2End = sb.length
                     sb.append(ansText)
                     val ansEnd = sb.length
